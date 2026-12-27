@@ -13,10 +13,14 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+                val aresKey = System.getenv("ARES_API_KEY") ?: ""
+        buildConfigField("String", "ARES_API_KEY", "\"$aresKey\"")
+
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {

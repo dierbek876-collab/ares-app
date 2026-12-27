@@ -24,6 +24,9 @@ jobs:
           gradle-version: 8.7
 
       - name: Build APK
+      env:
+        ARES_API_KEY: ${{ secrets.ARES_API_KEY }}
+
         run: gradle assembleDebug --no-daemon
 
       - name: Upload APK

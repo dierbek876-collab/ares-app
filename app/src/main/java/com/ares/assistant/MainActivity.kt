@@ -251,8 +251,12 @@ fun AresScreen() {
             return
         }
 
-        SystemActions.sendToMacroDroid(context, "", cleaned)
-        status = "Команда передана в MacroDroid"
+                status = "Думаю..."
+        Thread {
+            val reply = AresBrain.ask(cleaned)
+            status = reply
+        }.start()
+    
     }
 
     val speechLauncher = rememberLauncherForActivityResult(

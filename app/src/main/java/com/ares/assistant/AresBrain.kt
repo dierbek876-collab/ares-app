@@ -1,334 +1,144 @@
 package com.ares.assistant
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
-data class AresMessage(
-    val fromUser: Boolean,
-    val text: String
-)
+object AresBrain {
+    private const val ENDPOINT =
+        "https://" + "foundation-models.api.cloud.ru/v1/chat/completions"
 
-private val BgDark = Color(0xFF060E17)
-private val CardDark = Color(0xFF101B29)
-private val UserBubble = Color(0xFF007693)
-private val AccentCyan = Color(0xFF16C2E8)
-private val AccentBlue = Color(0xFF4F6BFF)
-private val TextMuted = Color(0xFF8EA1B4)
+    private const val MODEL = "GigaChat/GigaChat-4-708B-A41"
+    private const val SYSTEM_PROMPT =
+        "Ты — Арес, удобный и живой голосовой помощник на каждый день. " +
+            "Говори просто, спокойно и по делу, без лишних символов и разметки, " +
+            "так как ответ озвучивается голосом."
 
-@Composable
-fun AresChatScreen(
-    isListening: Boolean,
-    voiceText: String,
-    onVoiceTextConsumed: () -> Unit,
-    onVoiceClick: () -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    val messages = remember {
-        mutableStateListOf(
-            AresMessage(
-                fromUser = false,
-                text = "На связи. Пиши, диктуй голосом или прикрепляй фото и файлы."
-            )
-        )
+    private val history = JSONArray()
+
+    @Synchronized
+    fun clearHistory() {
+        while (history.length() > 0) {
+            history.remove(0)
+        }
     }
-    var inputText by remember { mutableStateOf("") }
-    var isThinking by remember { mutableStateOf(false) }
 
-    fun sendMessage(raw: String) {
-        val clean = raw.trim()
-        if (clean.isEmpty() || isThinking) return
-        messages.add(AresMessage(fromUser = true, text = clean))
-        inputText = ""
-        isThinking = true
-        scope.launch {
-            val reply = withContext(Dispatchers.IO) {
-                AresBrain.ask(userText = clean)
+    @Synchronized
+    fun ask(
+        userText: String,
+        imageBase64Jpeg: String? = null,
+        attachedFileName: String? = null,
+        attachedFileText: String? = null
+    ): String {
+        val apiKey = BuildConfig.ARES_API_KEY.trim()
+        if (apiKey.isEmpty() || apiKey == "null") {
+            return "Не задан ключ ARES_API_KEY при сборке приложения."
+        }
+
+        val combinedText = buildString {
+            if (userText.isNotBlank()) append(userText.trim())
+            if (!attachedFileName.isNullOrBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append("[Файл: ").append(attachedFileName).append("]\n")
+                append(attachedFileText.orEmpty())
             }
-            messages.add(AresMessage(fromUser = false, text = reply))
-            isThinking = false
-        }
-    }
-
-    LaunchedEffect(voiceText) {
-        if (voiceText.isNotBlank()) {
-            sendMessage(voiceText)
-            onVoiceTextConsumed()
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgDark)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp)
-        ) {
-            Text(
-                text = "АРЕС",
-                color = AccentCyan,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 4.sp,
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-
-            AresOrbIndicator(
-                isListening = isListening,
-                onClick = onVoiceClick,
-                modifier = Modifier.align(Alignment.Center)
-            )
-
-            TextButton(
-                onClick = {
-                    messages.clear()
-                    AresBrain.clearHistory()
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                Text(text = "Очистить", color = TextMuted, fontSize = 14.sp)
+            if (isEmpty() && !imageBase64Jpeg.isNullOrBlank()) {
+                append("Опиши это изображение и ответь по его содержимому.")
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
 
-        Text(
-            text = when {
-                isListening -> "Слушаю..."
-                isThinking -> "Думаю..."
-                else -> "Готово"
-            },
-            color = if (isListening || isThinking) AccentCyan else TextMuted,
-            fontSize = 13.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(messages) { msg ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start
-                ) {
-                    Surface(
-                        color = if (msg.fromUser) UserBubble else CardDark,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(
-                            text = msg.text,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
+        val userContent: Any = if (!imageBase64Jpeg.isNullOrBlank()) {
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "text")
+                        .put("text", combinedText)
+                )
+                .put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put(
+                            "image_url",
+                            JSONObject().put("url", "data:image/jpeg;base64,$imageBase64Jpeg")
                         )
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = { },
-                colors = ButtonDefaults.buttonColors(containerColor = CardDark),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Text(text = "Фото", color = Color.White, fontSize = 14.sp)
-            }
-
-            Button(
-                onClick = { },
-                colors = ButtonDefaults.buttonColors(containerColor = CardDark),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Text(text = "Файл", color = Color.White, fontSize = 14.sp)
-            }
-
-            Button(
-                onClick = onVoiceClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isListening) AccentBlue else AccentCyan
-                ),
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Text(
-                    text = if (isListening) "Стоп" else "Голос",
-                    color = Color(0xFF04131C),
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            OutlinedTextField(
-                value = inputText,
-                onValueChange = { inputText = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(text = "Напиши Аресу...", color = TextMuted) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedBorderColor = AccentCyan,
-                    unfocusedBorderColor = Color(0xFF233245),
-                    focusedContainerColor = Color(0xFF0B1420),
-                    unfocusedContainerColor = Color(0xFF0B1420),
-                    cursorColor = AccentCyan
-                )
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Button(
-                onClick = { sendMessage(inputText) },
-                colors = ButtonDefaults.buttonColors(containerColor = UserBubble),
-                shape = CircleShape,
-                modifier = Modifier.size(48.dp),
-                contentPadding = PaddingValues(0.dp)
-            ) {
-                Text(text = "→", color = Color.White, fontSize = 20.sp)
-            }
-        }
-    }
-}
-
-@Composable
-fun AresOrbIndicator(
-    isListening: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val scale by animateFloatAsState(
-        targetValue = if (isListening) 1.18f else 1f,
-        animationSpec = tween(durationMillis = 180),
-        label = "orbScale"
-    )
-    val rotation = remember { Animatable(0f) }
-
-    LaunchedEffect(isListening) {
-        if (isListening) {
-            rotation.animateTo(
-                targetValue = rotation.value - 360f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1300, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                )
-            )
         } else {
-            rotation.animateTo(targetValue = 0f, animationSpec = tween(durationMillis = 220))
+            combinedText
         }
-    }
 
-    Canvas(
-        modifier = modifier
-            .size(116.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                rotationZ = rotation.value
+        val messages = JSONArray()
+            .put(
+                JSONObject()
+                    .put("role", "system")
+                    .put("content", SYSTEM_PROMPT)
+            )
+
+        val startIdx = (history.length() - 12).coerceAtLeast(0)
+        for (i in startIdx until history.length()) {
+            messages.put(history.getJSONObject(i))
+        }
+        messages.put(
+            JSONObject()
+                .put("role", "user")
+                .put("content", userContent)
+        )
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 60000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer $apiKey")
             }
-            .clickable { onClick() }
-    ) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val outerRadius = size.minDimension * 0.45f
-        val innerRadius = size.minDimension * 0.34f
 
-        drawArc(
-            brush = Brush.sweepGradient(listOf(AccentCyan, AccentBlue, AccentCyan)),
-            startAngle = 140f,
-            sweepAngle = 190f,
-            useCenter = false,
-            topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
-            size = Size(outerRadius * 2f, outerRadius * 2f),
-            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-        )
+            val payload = JSONObject()
+                .put("model", MODEL)
+                .put("max_tokens", 1024)
+                .put("messages", messages)
+                .toString()
 
-        drawArc(
-            color = AccentCyan,
-            startAngle = 20f,
-            sweepAngle = 95f,
-            useCenter = false,
-            topLeft = Offset(center.x - innerRadius, center.y - innerRadius),
-            size = Size(innerRadius * 2f, innerRadius * 2f),
-            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-        )
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
-        drawCircle(color = Color(0xFF0E293B), radius = size.minDimension * 0.22f, center = center)
-        drawCircle(color = AccentCyan, radius = size.minDimension * 0.095f, center = center)
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+
+            if (code !in 200..299) {
+                return "Ошибка сервера $code: ${raw.take(350)}"
+            }
+
+            val content = JSONObject(raw)
+                .getJSONArray("choices")
+                .getJSONObject(0)
+                .getJSONObject("message")
+                .optString("content", "")
+
+            val cleanedReply = content
+                .replace(Regex("<think>[\\s\\S]*?</think>"), "")
+                .replace(Regex("[*_`#]+"), "")
+                .trim()
+                .ifEmpty { "Модель вернула пустой ответ." }
+
+            history.put(
+                JSONObject()
+                    .put("role", "user")
+                    .put("content", combinedText)
+            )
+            history.put(
+                JSONObject()
+                    .put("role", "assistant")
+                    .put("content", cleanedReply)
+            )
+
+            cleanedReply
+        } catch (t: Throwable) {
+            "Ошибка (${t.javaClass.simpleName}): ${t.message ?: "без описания"}"
+        } finally {
+            conn?.disconnect()
+        }
     }
 }

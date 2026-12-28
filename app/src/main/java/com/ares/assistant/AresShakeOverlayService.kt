@@ -21,7 +21,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.sqrt
-import com.ares.assistant.R
 
 class AresShakeOverlayService : Service(), SensorEventListener {
 
@@ -42,7 +41,7 @@ class AresShakeOverlayService : Service(), SensorEventListener {
             val notif = Notification.Builder(this, channelId)
                 .setContentTitle("АРЕС наготове")
                 .setContentText("Встряхни телефон для быстрого ответа")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 .build()
             startForeground(101, notif)
         }
@@ -64,71 +63,83 @@ class AresShakeOverlayService : Service(), SensorEventListener {
         }
     }
 
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     private fun toggleOverlay() {
         if (overlayView != null) {
             hideOverlay()
             return
         }
-        val bg = GradientDrawable().apply {
-            setColor(Color.parseColor("#EE0F172A"))
-            cornerRadius = 40f
-            setStroke(3, Color.parseColor("#38BDF8"))
-        }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = bg
-            setPadding(36, 28, 36, 28)
-        }
-        val answerView = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            text = "Экран считан. Выбери быстрое действие:"
-        }
-        box.addView(answerView)
 
-        val quickActions = listOf(
-            "Что на экране?" to "Коротко объясни, что сейчас на экране.",
-            "Реши задачу" to "Реши задачу с экрана по шагам.",
-            "Сделай выжимку" to "Дай 3 главных тезиса с экрана.",
-            "Скрыть" to ""
-        )
-        quickActions.forEach { (label, prompt) ->
-            val btn = Button(this).apply {
-                text = label
-                setOnClickListener {
-                    if (prompt.isEmpty()) {
-                        hideOverlay()
-                    } else {
-                        val screen = AresScreenService.getLiveScreenText()
-                        answerView.text = if (screen.isBlank()) {
-                            "Включи АРЕС в Спецвозможностях, чтобы видеть экран."
-                        } else {
-                            "Запрос: $prompt\nНайдено строк: ${screen.lines().size}"
-                        }
-                    }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 28, 36, 28)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#E6141824"))
+                cornerRadius = 36f
+                setStroke(2, Color.parseColor("#55FFFFFF"))
+            }
+        }
+
+        val title = TextView(this).apply {
+            text = "АРЕС на связи"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+        }
+
+        val openAppBtn = Button(this).apply {
+            text = "Открыть АРЕС"
+            setOnClickListener {
+                hideOverlay()
+                packageManager.getLaunchIntentForPackage(packageName)?.let { launch ->
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(launch)
                 }
             }
-            box.addView(btn)
+        }
+
+        val closeBtn = Button(this).apply {
+            text = "Закрыть"
+            setOnClickListener {
+                AresCommandRunner.stopLoop()
+                hideOverlay()
+            }
+        }
+
+        container.addView(title)
+        container.addView(openAppBtn)
+        container.addView(closeBtn)
+
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
         }
 
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP
-            y = 120
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = 140
         }
-        overlayView = box
-        windowManager.addView(box, params)
+
+        overlayView = container
+        runCatching {
+            windowManager.addView(container, params)
+        }.onFailure {
+            overlayView = null
+        }
     }
 
     private fun hideOverlay() {
-        overlayView?.let { windowManager.removeView(it) }
+        overlayView?.let { view ->
+            runCatching { windowManager.removeView(view) }
+        }
         overlayView = null
     }
 

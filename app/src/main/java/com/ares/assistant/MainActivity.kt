@@ -1,141 +1,105 @@
-package com.ares.assistant
-
 import android.Manifest
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.unit.dp
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.view.View
+import android.view.animation.LinearInterpolator
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 
-data class AlertItem(
-    val id: Int,
-    val label: String,
-    val kind: String,
-    val triggerAtMillis: Long
-)
+private var speechRecognizer: SpeechRecognizer? = null
+private var spinAnimator: ObjectAnimator? = null
+private var isListening = false
 
-data class ChatMessage(
-    val id: Int,
-    val isUser: Boolean,
-    val text: String
-)
-
-class MainActivity : ComponentActivity() {
-    private val requestPermissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        val needed = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+private fun setupAresVoiceButton(logoView: View, onTextReady: (String) -> Unit) {
+    logoView.setOnClickListener {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
         ) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            needed.add(Manifest.permission.RECORD_AUDIO)
-        }
-        if (needed.isNotEmpty()) {
-            requestPermissions.launch(needed.toTypedArray())
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 101)
+            return@setOnClickListener
         }
 
-        setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Color(0xFF22D3EE),
-                    background = Color(0xFF070B14),
-                    surface = Color(0xFF0F172A)
-                )
-            ) {
-                AresScreen()
+        if (isListening) {
+            stopAresListening(logoView)
+        } else {
+            startAresListening(logoView, onTextReady)
+        }
+    }
+}
+
+private fun startAresListening(logoView: View, onTextReady: (String) -> Unit) {
+    if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+
+    if (speechRecognizer == null) {
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+    }
+
+    speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            isListening = true
+            startLogoAnimation(logoView)
+        }
+
+        override fun onResults(results: Bundle?) {
+            val text = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+            stopAresListening(logoView)
+            if (!text.isNullOrBlank()) {
+                onTextReady(text)
             }
         }
-    }
-}
 
-fun parseDurationMillis(text: String): Pair<Long, String>? {
-    val regex = Regex("(\\d+)\\s*(секунд\\p{L}*|сек|минут\\p{L}*|мин|час\\p{L}*)")
-    val match = regex.find(text.lowercase()) ?: return null
-    val amount = match.groupValues[1].toLongOrNull()?.coerceAtLeast(1L) ?: return null
-    val unit = match.groupValues[2]
-    val multiplier = when {
-        unit.startsWith("сек") -> 1_000L
-        unit.startsWith("час") -> 3_600_000L
-        else -> 60_000L
-    }
-    return (amount * multiplier) to match.value
-}
-
-@Composable
-fun AresCoreLogo(active: Boolean, onClick: () -> Unit) {
-    val transition = rememberInfiniteTransition(label = "ares_rings")
-    val outerAngle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (active) 2400 else 7000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "outer"
-    )
-    val innerAngle by transition.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (active) 1600 else 4800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "inner"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(116.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(116.dp)) {
-            val cyan = Color(0xFF22D3EE)
-            val blue = Color(0xFF3B82F6)
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerInset = 6.dp.toPx()
-            val outerSize = Size(size.width - outerInset * 2, size.height - outerInset * 2)
-            drawArc(cyan, outerAngle, 110f, false, Offset(outerInset, outerInset), outerSize, style = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round))
-            drawArc(cyan.copy(alpha = 0.45f), outerAngle + 180f, 110f, false, Offset(outerInset, outerInset), outerSize, style = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round))
-            val innerInset = 18.dp.toPx()
-            val innerSize = Size(size.width - innerInset * 2, size.height - innerInset * 2)
-            drawArc(blue, innerAngle, 140f, false, Offset(innerInset, innerInset), innerSize, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
-            drawArc(cyan.copy(alpha = 0.7f), innerAngle + 200f, 90f, false, Offset(innerInset, innerInset), innerSize, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
-            drawCircle(cyan.copy(alpha = 0.18f), 24.dp.toPx(), center)
-            drawCircle(cyan, 10.dp.toPx(), center)
+        override fun onError(error: Int) {
+            stopAresListening(logoView)
         }
+
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    })
+
+    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
     }
+    speechRecognizer?.startListening(intent)
+}
+
+private fun startLogoAnimation(logoView: View) {
+    logoView.animate()
+        .scaleX(1.22f)
+        .scaleY(1.22f)
+        .setDuration(180)
+        .start()
+
+    spinAnimator?.cancel()
+    spinAnimator = ObjectAnimator.ofFloat(logoView, View.ROTATION, logoView.rotation, logoView.rotation - 360f).apply {
+        duration = 1400
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+        start()
+    }
+}
+
+private fun stopAresListening(logoView: View) {
+    isListening = false
+    speechRecognizer?.stopListening()
+    spinAnimator?.cancel()
+    logoView.animate()
+        .scaleX(1.0f)
+        .scaleY(1.0f)
+        .rotation(0f)
+        .setDuration(200)
+        .start()
 }

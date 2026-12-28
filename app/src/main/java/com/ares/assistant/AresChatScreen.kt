@@ -331,3 +331,17 @@ fun AresOrbIndicator(
         drawCircle(color = AccentCyan, radius = size.minDimension * 0.095f, center = center)
     }
 }
+}
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = when {
+                isListening -> "Слушаю..."
+                isThinking -> "Думаю..."
+                else -> "Готово"
+            },
+            color = if (isListening || isThinking) AccentCyan else TextMuted,
+            fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )

@@ -21,6 +21,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.sqrt
+import com.ares.assistant.R
 
 class AresShakeOverlayService : Service(), SensorEventListener {
 

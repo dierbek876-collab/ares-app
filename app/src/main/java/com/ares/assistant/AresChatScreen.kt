@@ -6,22 +6,29 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,15 +41,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 data class AresMessage(
     val fromUser: Boolean,
     val text: String
 )
+
+private val BgDark = Color(0xFF060E17)
+private val CardDark = Color(0xFF101B29)
+private val UserBubble = Color(0xFF007693)
+private val AccentCyan = Color(0xFF16C2E8)
+private val AccentBlue = Color(0xFF4F6BFF)
+private val TextMuted = Color(0xFF8EA1B4)
 
 @Composable
 fun AresChatScreen(
@@ -51,7 +71,14 @@ fun AresChatScreen(
     onVoiceTextConsumed: () -> Unit,
     onVoiceClick: () -> Unit
 ) {
-    val messages = remember { mutableStateListOf<AresMessage>() }
+    val messages = remember {
+        mutableStateListOf(
+            AresMessage(
+                fromUser = false,
+                text = "На связи. Пиши, диктуй голосом или прикрепляй фото и файлы."
+            )
+        )
+    }
     var inputText by remember { mutableStateOf("") }
 
     fun sendMessage(raw: String) {
@@ -72,24 +99,57 @@ fun AresChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .background(BgDark)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
         ) {
-            Text(text = "АРЕС")
-            TextButton(onClick = { messages.clear() }) {
-                Text(text = "Очистить")
+            Text(
+                text = "АРЕС",
+                color = AccentCyan,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 4.sp,
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+
+            AresOrbIndicator(
+                isListening = isListening,
+                onClick = onVoiceClick,
+                modifier = Modifier.align(Alignment.Center)
+            )
+
+            TextButton(
+                onClick = { messages.clear() },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Text(
+                    text = "Очистить",
+                    color = TextMuted,
+                    fontSize = 14.sp
+                )
             }
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = if (isListening) "Слушаю..." else "Готово",
+            color = if (isListening) AccentCyan else TextMuted,
+            fontSize = 13.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages) { msg ->
                 Row(
@@ -97,59 +157,121 @@ fun AresChatScreen(
                     horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start
                 ) {
                     Surface(
-                        color = if (msg.fromUser) Color(0xFF2B5278) else Color(0xFF232A34),
-                        shape = RoundedCornerShape(12.dp)
+                        color = if (msg.fromUser) UserBubble else CardDark,
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Text(
                             text = msg.text,
                             color = Color.White,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            fontSize = 15.sp,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp)
                         )
                     }
                 }
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { },
+                colors = ButtonDefaults.buttonColors(containerColor = CardDark),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Text(text = "Фото", color = Color.White, fontSize = 14.sp)
+            }
+
+            Button(
+                onClick = { },
+                colors = ButtonDefaults.buttonColors(containerColor = CardDark),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Text(text = "Файл", color = Color.White, fontSize = 14.sp)
+            }
+
+            Button(
+                onClick = onVoiceClick,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isListening) AccentBlue else AccentCyan
+                ),
+                shape = RoundedCornerShape(22.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Text(
+                    text = if (isListening) "Стоп" else "Голос",
+                    color = Color(0xFF04131C),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text(text = "Сообщение...") },
-                singleLine = true
+                placeholder = {
+                    Text(text = "Напиши Аресу...", color = TextMuted)
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = AccentCyan,
+                    unfocusedBorderColor = Color(0xFF233245),
+                    focusedContainerColor = Color(0xFF0B1420),
+                    unfocusedContainerColor = Color(0xFF0B1420),
+                    cursorColor = AccentCyan
+                )
             )
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            AresVoiceLogoButton(
-                isListening = isListening,
-                onClick = onVoiceClick
-            )
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Button(onClick = { sendMessage(inputText) }) {
-                Text(text = "ОК")
+            Button(
+                onClick = { sendMessage(inputText) },
+                colors = ButtonDefaults.buttonColors(containerColor = UserBubble),
+                shape = CircleShape,
+                modifier = Modifier.size(48.dp),
+                contentPadding = PaddingValues(0.dp)
+            ) {
+                Text(text = "→", color = Color.White, fontSize = 20.sp)
             }
         }
     }
 }
 
 @Composable
-fun AresVoiceLogoButton(
+fun AresOrbIndicator(
     isListening: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (isListening) 1.24f else 1f,
+        targetValue = if (isListening) 1.18f else 1f,
         animationSpec = tween(durationMillis = 180),
-        label = "aresScale"
+        label = "orbScale"
     )
     val rotation = remember { Animatable(0f) }
 
@@ -158,28 +280,62 @@ fun AresVoiceLogoButton(
             rotation.animateTo(
                 targetValue = rotation.value - 360f,
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1400, easing = LinearEasing),
+                    animation = tween(durationMillis = 1300, easing = LinearEasing),
                     repeatMode = RepeatMode.Restart
                 )
             )
         } else {
             rotation.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = 200)
+                animationSpec = tween(durationMillis = 220)
             )
         }
     }
 
-    Image(
-        painter = painterResource(id = R.drawable.ic_ares_foreground),
-        contentDescription = "Голосовой ввод АРЕС",
+    Canvas(
         modifier = modifier
-            .size(56.dp)
+            .size(116.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
                 rotationZ = rotation.value
             }
             .clickable { onClick() }
-    )
+    ) {
+        val center = Offset(size.width / 2f, size.height / 2f)
+        val outerRadius = size.minDimension * 0.45f
+        val innerRadius = size.minDimension * 0.34f
+
+        drawArc(
+            brush = Brush.sweepGradient(listOf(AccentCyan, AccentBlue, AccentCyan)),
+            startAngle = 140f,
+            sweepAngle = 190f,
+            useCenter = false,
+            topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
+            size = Size(outerRadius * 2f, outerRadius * 2f),
+            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        drawArc(
+            color = AccentCyan,
+            startAngle = 20f,
+            sweepAngle = 95f,
+            useCenter = false,
+            topLeft = Offset(center.x - innerRadius, center.y - innerRadius),
+            size = Size(innerRadius * 2f, innerRadius * 2f),
+            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        drawCircle(
+            color = Color(0xFF0E293B),
+            radius = size.minDimension * 0.22f,
+            center = center
+        )
+
+        drawCircle(
+            color = AccentCyan,
+            radius = size.minDimension * 0.095f,
+            center = center
+        )
+    }
 }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +52,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class AresMessage(
     val fromUser: Boolean,
@@ -71,6 +75,7 @@ fun AresChatScreen(
     onVoiceTextConsumed: () -> Unit,
     onVoiceClick: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val messages = remember {
         mutableStateListOf(
             AresMessage(
@@ -80,13 +85,21 @@ fun AresChatScreen(
         )
     }
     var inputText by remember { mutableStateOf("") }
+    var isThinking by remember { mutableStateOf(false) }
 
     fun sendMessage(raw: String) {
         val clean = raw.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || isThinking) return
         messages.add(AresMessage(fromUser = true, text = clean))
         inputText = ""
-        // Здесь подключается вызов AresBrain под точную сигнатуру из AresBrain.kt
+        isThinking = true
+        scope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                AresBrain.ask(userText = clean)
+            }
+            messages.add(AresMessage(fromUser = false, text = reply))
+            isThinking = false
+        }
     }
 
     LaunchedEffect(voiceText) {
@@ -123,22 +136,23 @@ fun AresChatScreen(
             )
 
             TextButton(
-                onClick = { messages.clear() },
+                onClick = {
+                    messages.clear()
+                    AresBrain.clearHistory()
+                },
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
-                Text(
-                    text = "Очистить",
-                    color = TextMuted,
-                    fontSize = 14.sp
-                )
+                Text(text = "Очистить", color = TextMuted, fontSize = 14.sp)
             }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
+        } Spacer(modifier = Modifier.height(6.dp))
 
         Text(
-            text = if (isListening) "Слушаю..." else "Готово",
-            color = if (isListening) AccentCyan else TextMuted,
+            text = when {
+                isListening -> "Слушаю..."
+                isThinking -> "Думаю..."
+                else -> "Готово"
+            },
+            color = if (isListening || isThinking) AccentCyan else TextMuted,
             fontSize = 13.sp,
             modifier = Modifier.align(Alignment.CenterHorizontally)
         )
@@ -146,9 +160,7 @@ fun AresChatScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages) { msg ->
@@ -181,9 +193,7 @@ fun AresChatScreen(
                 onClick = { },
                 colors = ButtonDefaults.buttonColors(containerColor = CardDark),
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
+                modifier = Modifier.weight(1f).height(44.dp),
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(text = "Фото", color = Color.White, fontSize = 14.sp)
@@ -193,9 +203,7 @@ fun AresChatScreen(
                 onClick = { },
                 colors = ButtonDefaults.buttonColors(containerColor = CardDark),
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
+                modifier = Modifier.weight(1f).height(44.dp),
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(text = "Файл", color = Color.White, fontSize = 14.sp)
@@ -207,9 +215,7 @@ fun AresChatScreen(
                     containerColor = if (isListening) AccentBlue else AccentCyan
                 ),
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp),
+                modifier = Modifier.weight(1f).height(44.dp),
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(
@@ -231,9 +237,7 @@ fun AresChatScreen(
                 value = inputText,
                 onValueChange = { inputText = it },
                 modifier = Modifier.weight(1f),
-                placeholder = {
-                    Text(text = "Напиши Аресу...", color = TextMuted)
-                },
+                placeholder = { Text(text = "Напиши Аресу...", color = TextMuted) },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -285,10 +289,7 @@ fun AresOrbIndicator(
                 )
             )
         } else {
-            rotation.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(durationMillis = 220)
-            )
+            rotation.animateTo(targetValue = 0f, animationSpec = tween(durationMillis = 220))
         }
     }
 
@@ -326,16 +327,7 @@ fun AresOrbIndicator(
             style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
         )
 
-        drawCircle(
-            color = Color(0xFF0E293B),
-            radius = size.minDimension * 0.22f,
-            center = center
-        )
-
-        drawCircle(
-            color = AccentCyan,
-            radius = size.minDimension * 0.095f,
-            center = center
-        )
+        drawCircle(color = Color(0xFF0E293B), radius = size.minDimension * 0.22f, center = center)
+        drawCircle(color = AccentCyan, radius = size.minDimension * 0.095f, center = center)
     }
 }

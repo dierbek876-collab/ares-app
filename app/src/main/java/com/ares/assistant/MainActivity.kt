@@ -9,6 +9,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -17,18 +18,20 @@ class MainActivity : ComponentActivity() {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private val isListening = mutableStateOf(false)
-    private val lastVoiceText = mutableStateOf("")
+    private val voiceText = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         setContent {
-            AresChatScreen(
-                isListening = isListening.value,
-                voiceText = lastVoiceText.value,
-                onVoiceTextConsumed = { lastVoiceText.value = "" },
-                onVoiceClick = { toggleVoiceInput() }
-            )
+            MaterialTheme {
+                AresChatScreen(
+                    isListening = isListening.value,
+                    voiceText = voiceText.value,
+                    onVoiceTextConsumed = { voiceText.value = "" },
+                    onVoiceClick = { toggleVoiceInput() }
+                )
+            }
         }
     }
 
@@ -66,7 +69,7 @@ class MainActivity : ComponentActivity() {
                     ?.firstOrNull()
                 isListening.value = false
                 if (!text.isNullOrBlank()) {
-                    lastVoiceText.value = text
+                    voiceText.value = text
                 }
             }
 

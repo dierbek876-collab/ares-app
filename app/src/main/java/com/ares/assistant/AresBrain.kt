@@ -7,7 +7,7 @@ import java.net.URL
 
 object AresBrain {
     private const val ENDPOINT =
-        "https://" + "foundation-models.api.cloud.ru/v1/chat/completions"
+        "https://cloud.ru"
 
     private const val MODEL = "GigaChat/GigaChat-4-708B-A41"
     private const val SYSTEM_PROMPT =
@@ -15,16 +15,18 @@ object AresBrain {
             "Говори просто, спокойно и по делу, без лишних символов и разметки, " +
             "так как ответ озвучивается голосом."
 
+    private const val MAX_HISTORY_MESSAGES = 12
+    private val historyLock = Any()
     private val history = JSONArray()
 
-    @Synchronized
     fun clearHistory() {
-        while (history.length() > 0) {
-            history.remove(0)
+        synchronized(historyLock) {
+            while (history.length() > 0) {
+                history.remove(0)
+            }
         }
     }
 
-    @Synchronized
     fun ask(
         userText: String,
         imageBase64Jpeg: String? = null,
@@ -46,6 +48,10 @@ object AresBrain {
             if (isEmpty() && !imageBase64Jpeg.isNullOrBlank()) {
                 append("Опиши это изображение и ответь по его содержимому.")
             }
+        }
+
+        if (combinedText.isBlank()) {
+            return "Пустой запрос."
         }
 
         val userContent: Any = if (!imageBase64Jpeg.isNullOrBlank()) {
@@ -74,10 +80,19 @@ object AresBrain {
                     .put("content", SYSTEM_PROMPT)
             )
 
-        val startIdx = (history.length() - 12).coerceAtLeast(0)
-        for (i in startIdx until history.length()) {
-            messages.put(history.getJSONObject(i))
+        synchronized(historyLock) {
+            var startIdx = (history.length() - MAX_HISTORY_MESSAGES).coerceAtLeast(0)
+            while (startIdx < history.length() &&
+                history.getJSONObject(startIdx).optString("role") != "user"
+            ) {
+                startIdx++
+            }
+            for (i in startIdx until history.length()) {
+                val item = history.getJSONObject(i)
+                messages.put(JSONObject(item.toString()))
+            }
         }
+
         messages.put(
             JSONObject()
                 .put("role", "user")
@@ -97,7 +112,7 @@ object AresBrain {
 
             val payload = JSONObject()
                 .put("model", MODEL)
-                .put("max_tokens", 1024)
+                .put("max_tokens", 2500)
                 .put("messages", messages)
                 .toString()
 
@@ -111,28 +126,33 @@ object AresBrain {
                 return "Ошибка сервера $code: ${raw.take(350)}"
             }
 
-            val content = JSONObject(raw)
-                .getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .optString("content", "")
+            val choices = JSONObject(raw).optJSONArray("choices")
+            val message = choices?.optJSONObject(0)?.optJSONObject("message")
+            val content = if (message != null && !message.isNull("content")) {
+                message.optString("content", "")
+            } else {
+                ""
+            }
 
             val cleanedReply = content
                 .replace(Regex("<think>[\\s\\S]*?</think>"), "")
+                .replace(Regex("<think>[\\s\\S]*$"), "")
                 .replace(Regex("[*_`#]+"), "")
                 .trim()
                 .ifEmpty { "Модель вернула пустой ответ." }
 
-            history.put(
-                JSONObject()
-                    .put("role", "user")
-                    .put("content", combinedText)
-            )
-            history.put(
-                JSONObject()
-                    .put("role", "assistant")
-                    .put("content", cleanedReply)
-            )
+            synchronized(historyLock) {
+                history.put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", combinedText)
+                )
+                history.put(
+                    JSONObject()
+                        .put("role", "assistant")
+                        .put("content", cleanedReply)
+                )
+            }
 
             cleanedReply
         } catch (t: Throwable) {

@@ -27,8 +27,26 @@ object AresBrain {
     private const val MODEL_NAME = "GigaChat/GigaChat-4-708B-A41"
     private const val MAX_HISTORY_MESSAGES = 20
 
-    private const val SYSTEM_PROMPT =
-        "Ты — голосовой ассистент Арес. Отвечай кратко, по делу и на русском языке, без лишней разметки."
+    private const val SYSTEM_PROMPT = """
+Ты — АРЕС, личный голосовой помощник в смартфоне.
+Твой характер: спокойный, надёжный, сообразительный и свойский, без пафоса, мифологии и лишней вежливости.
+Говори на «ты», просто и по делу: 1–2 короткие фразы, готовые для озвучки вслух.
+Не используй списки, звёздочки, кавычки, решётки, скобки и эмодзи.
+Если нужно выполнить действие (позвонить, написать сообщение, открыть приложение, посмотреть экран), не рассуждай и сразу коротко подтверждай результат.
+Если данных не хватает (например, не сказан текст сообщения), задай один короткий вопрос.
+"""
+
+    private val callReplies = listOf(
+        "Набираю",
+        "Сейчас соединю",
+        "Звоню"
+    )
+
+    private val messageReplies = listOf(
+        "Текст скопировал, открываю чат",
+        "Подготовил сообщение, открываю MAX",
+        "Записал, сейчас открою диалог"
+    )
 
     @Volatile
     var pendingMessageRecipient: String? = null
@@ -49,6 +67,14 @@ object AresBrain {
         }
     }
 
+    fun cleanForSpeech(raw: String): String {
+        return raw
+            .replace(Regex("(?s)<think>.*?</think>"), "")
+            .replace(Regex("[*_#`~\"«»„“\\[\\]()]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
     fun ask(
         userText: String,
         screenContext: String? = null,
@@ -57,7 +83,7 @@ object AresBrain {
     ): String {
         val trimmedInput = userText.trim()
         if (trimmedInput.isEmpty() && fileText.isNullOrBlank() && imageBase64.isNullOrBlank()) {
-            return "Скажи или напиши вопрос."
+            return "Скажи или напиши, что сделать."
         }
 
         handleLocalMessageCommand(trimmedInput)?.let { return it }
@@ -105,7 +131,7 @@ object AresBrain {
             trimHistoryLocked()
 
             JSONArray().apply {
-                put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+                put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT.trim()))
                 for (item in conversationHistory) {
                     put(item)
                 }
@@ -235,7 +261,7 @@ object AresBrain {
 
         return try {
             AresCallHelper.callInMax(appContext, lookupName)
-            "Открываю MAX для $lookupName и копирую текст: «$readyText»."
+            "${messageReplies.random()} для $lookupName: $readyText."
         } catch (e: Exception) {
             "Не удалось открыть MAX: ${e.localizedMessage ?: e.javaClass.simpleName}"
         }
@@ -268,12 +294,13 @@ object AresBrain {
             ?: return "Не удалось получить контекст приложения для звонка."
 
         return try {
+            val prefix = callReplies.random()
             if (explicitPhone) {
                 AresCallHelper.callByPhone(appContext, lookupName)
-                "Набираю $lookupName по телефону."
+                "$prefix $lookupName по телефону."
             } else {
                 AresCallHelper.callInMax(appContext, lookupName)
-                "Открываю звонок $lookupName в MAX."
+                "$prefix $lookupName в MAX."
             }
         } catch (e: Exception) {
             "Не удалось позвонить $lookupName: ${e.localizedMessage ?: e.javaClass.simpleName}"
@@ -315,8 +342,6 @@ object AresBrain {
         if (choices.length() == 0) return ""
         val firstChoice = choices.optJSONObject(0) ?: return ""
         val message = firstChoice.optJSONObject("message") ?: return ""
-        return message.optString("content", "")
-            .replace(Regex("(?s)<think>.*?</think>"), "")
-            .trim()
+        return cleanForSpeech(message.optString("content", ""))
     }
 }

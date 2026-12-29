@@ -1,6 +1,8 @@
 package com.ares.assistant
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +22,12 @@ object AresBrain {
 
     private const val SYSTEM_PROMPT =
         "Ты — голосовой ассистент Арес. Отвечай кратко, по делу и на русском языке, без лишней разметки."
+
+    @Volatile
+    var pendingMessageRecipient: String? = null
+
+    @Volatile
+    var pendingMessageText: String? = null
 
     private val historyLock = Any()
     private val conversationHistory = mutableListOf<JSONObject>()
@@ -41,6 +49,7 @@ object AresBrain {
             return "Скажи или напиши вопрос."
         }
 
+        handleLocalMessageCommand(trimmedInput)?.let { return it }
         handleLocalCallCommand(trimmedInput)?.let { return it }
 
         val cleanKey = BuildConfig.ARES_API_KEY.trim().replace(Regex("\\s+"), "")
@@ -107,8 +116,7 @@ object AresBrain {
             .put("messages", messagesPayload)
             .put("max_tokens", 2500)
             .toString()
-
-        var connection: HttpURLConnection? = null
+                    var connection: HttpURLConnection? = null
         return try {
             val url = URL(ENDPOINT)
             connection = (url.openConnection() as HttpURLConnection).apply {
@@ -164,6 +172,45 @@ object AresBrain {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun handleLocalMessageCommand(rawText: String): String? {
+        val cleaned = rawText.trim().replace(Regex("\\s+"), " ")
+        val match = Regex(
+            "^(?:арес\\s+|арис\\s+|алекс\\s+)?(?:напиши|отправь\\s+сообщение)\\s+([^,.:]+?)(?:[,.:]?\\s+(?:что\\s+)?(.+))?$",
+            RegexOption.IGNORE_CASE
+        ).find(cleaned) ?: return null
+
+        val rawTarget = match.groupValues[1]
+            .replace(Regex("\\s*(?:в\\s+максе|в\\s+макс|через\\s+макс|в\\s+max|через\\s+max)\\s*", RegexOption.IGNORE_CASE), " ")
+            .trim()
+        val messageText = match.groupValues[2].trim()
+
+        if (rawTarget.isEmpty()) return null
+
+        val lowerTarget = rawTarget.lowercase()
+        val lookupName = when {
+            lowerTarget.startsWith("мам") -> "Мама"
+            lowerTarget.startsWith("пап") -> "Папа"
+            else -> rawTarget.replaceFirstChar { it.uppercase() }
+        }
+
+        val appContext = resolveAppContext()
+            ?: return "Не удалось получить контекст приложения для отправки сообщения."
+
+        if (messageText.isEmpty()) {
+            return "Что именно написать $lookupName?"
+        }
+
+        val readyText = messageText.replaceFirstChar { it.uppercase() }
+        pendingMessageRecipient = lookupName
+        pendingMessageText = readyText
+
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("ares_msg", readyText))
+
+        AresCallHelper.callInMax(appContext, lookupName)
+        return "Открываю MAX для $lookupName и копирую текст: «$readyText»."
     }
 
     private fun handleLocalCallCommand(rawText: String): String? {

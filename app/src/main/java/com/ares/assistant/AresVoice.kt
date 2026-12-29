@@ -20,20 +20,22 @@ object AresVoice {
                 val ru = Locale("ru", "RU")
                 engine.language = ru
 
-                val maleVoice = engine.voices?.firstOrNull { voice ->
-                    voice.locale.language == "ru" &&
-                        !voice.isNetworkConnectionRequired &&
-                        (voice.name.contains("male", ignoreCase = true) ||
-                            voice.name.contains("ru-ru-x-ruf", ignoreCase = true) ||
-                            voice.name.contains("ru-ru-x-rud", ignoreCase = true))
+                val ruVoices = engine.voices?.filter { it.locale.language == "ru" }.orEmpty()
+                val isMale: (android.speech.tts.Voice) -> Boolean = { voice ->
+                    voice.name.contains("male", ignoreCase = true) ||
+                        voice.name.contains("ru-ru-x-ruf", ignoreCase = true) ||
+                        voice.name.contains("ru-ru-x-rud", ignoreCase = true)
                 }
+                val maleVoice = ruVoices.firstOrNull { !it.isNetworkConnectionRequired && isMale(it) }
+                    ?: ruVoices.firstOrNull(isMale)
+
                 if (maleVoice != null) {
                     engine.voice = maleVoice
                 }
 
-                // Низкий тон и неспешная подача: сухой, слегка фаталистичный тембр
-                engine.setPitch(0.78f)
-                engine.setSpeechRate(0.90f)
+                // Спокойный низкий тембр и собранный темп в духе Джарвиса
+                engine.setPitch(0.88f)
+                engine.setSpeechRate(1.05f)
                 ready = true
 
                 pendingText?.let { queued ->
@@ -45,10 +47,7 @@ object AresVoice {
     }
 
     fun speak(context: Context, rawText: String) {
-        val clean = rawText
-            .replace(Regex("[*_`#]+"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        val clean = AresBrain.cleanForSpeech(rawText)
         if (clean.isEmpty()) return
 
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager

@@ -2,163 +2,160 @@ package com.ares.assistant
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.charset.StandardCharsets
 
 object AresBrain {
-    private const val ENDPOINT =
-        "https://cloud.ru"
 
-    private const val MODEL = "GigaChat/GigaChat-4-708B-A41"
+    private const val ENDPOINT = "https://foundation-models.api.cloud.ru/v1/chat/completions"
+    private const val MODEL_NAME = "GigaChat/GigaChat-4-708B-A41"
+    private const val MAX_HISTORY_MESSAGES = 20
+
     private const val SYSTEM_PROMPT =
-        "Ты — Арес, удобный и живой голосовой помощник на каждый день. " +
-            "Говори просто, спокойно и по делу, без лишних символов и разметки, " +
-            "так как ответ озвучивается голосом."
+        "Ты — голосовой ассистент Арес. Отвечай кратко, по делу и на русском языке, без лишней разметки."
 
-    private const val MAX_HISTORY_MESSAGES = 12
     private val historyLock = Any()
-    private val history = JSONArray()
+    private val conversationHistory = mutableListOf<JSONObject>()
 
     fun clearHistory() {
         synchronized(historyLock) {
-            while (history.length() > 0) {
-                history.remove(0)
+            conversationHistory.clear()
+        }
+    }
+
+    fun ask(userMessage: String, screenContext: String? = null): String {
+        val trimmedInput = userMessage.trim()
+        if (trimmedInput.isEmpty()) {
+            return "Скажи или напиши вопрос."
+        }
+
+        val cleanKey = BuildConfig.ARES_API_KEY.trim().replace(Regex("\\s+"), "")
+        if (cleanKey.isEmpty()) {
+            return "Не задан API-ключ ARES_API_KEY."
+        }
+
+        val fullUserText = if (!screenContext.isNullOrBlank()) {
+            "Контекст экрана:\n${screenContext.trim()}\n\nЗапрос пользователя:\n$trimmedInput"
+        } else {
+            trimmedInput
+        }
+
+        val messagesPayload = synchronized(historyLock) {
+            conversationHistory.add(
+                JSONObject()
+                    .put("role", "user")
+                    .put("content", fullUserText)
+            )
+            trimHistoryLocked()
+
+            JSONArray().apply {
+                put(
+                    JSONObject()
+                        .put("role", "system")
+                        .put("content", SYSTEM_PROMPT)
+                )
+                for (item in conversationHistory) {
+                    put(item)
+                }
+            }
+        }
+
+        val requestBody = JSONObject()
+            .put("model", MODEL_NAME)
+            .put("messages", messagesPayload)
+            .put("max_tokens", 2500)
+            .toString()
+
+        var connection: HttpURLConnection? = null
+        return try {
+            val url = URL(ENDPOINT)
+            connection = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                doOutput = true
+                useCaches = false
+
+                setRequestProperty("Authorization", "Bearer $cleanKey")
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AresAssistant/1.0"
+                )
+            }
+
+            OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
+                writer.write(requestBody)
+                writer.flush()
+            }
+
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val rawResponse = stream?.use { input ->
+                BufferedReader(InputStreamReader(input, StandardCharsets.UTF_8)).readText()
+            }.orEmpty()
+
+            if (code !in 200..299) {
+                rollbackLastUserMessage()
+                return "Ошибка сервера $code: $rawResponse"
+            }
+
+            val reply = extractReplyText(rawResponse)
+            if (reply.isEmpty()) {
+                rollbackLastUserMessage()
+                return "Сервер вернул пустой ответ."
+            }
+
+            synchronized(historyLock) {
+                conversationHistory.add(
+                    JSONObject()
+                        .put("role", "assistant")
+                        .put("content", reply)
+                )
+                trimHistoryLocked()
+            }
+            reply
+        } catch (e: Exception) {
+            rollbackLastUserMessage()
+            "Ошибка соединения: ${e.localizedMessage ?: e.javaClass.simpleName}"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun trimHistoryLocked() {
+        while (conversationHistory.size > MAX_HISTORY_MESSAGES) {
+            conversationHistory.removeAt(0)
+        }
+        while (conversationHistory.isNotEmpty() && conversationHistory[0].optString("role") != "user") {
+            conversationHistory.removeAt(0)
+        }
+    }
+
+    private fun rollbackLastUserMessage() {
+        synchronized(historyLock) {
+            if (conversationHistory.isNotEmpty() &&
+                conversationHistory.last().optString("role") == "user"
+            ) {
+                conversationHistory.removeAt(conversationHistory.lastIndex)
             }
         }
     }
 
-    fun ask(
-        userText: String,
-        imageBase64Jpeg: String? = null,
-        attachedFileName: String? = null,
-        attachedFileText: String? = null
-    ): String {
-        val apiKey = BuildConfig.ARES_API_KEY.trim()
-        if (apiKey.isEmpty() || apiKey == "null") {
-            return "Не задан ключ ARES_API_KEY при сборке приложения."
-        }
-
-        val combinedText = buildString {
-            if (userText.isNotBlank()) append(userText.trim())
-            if (!attachedFileName.isNullOrBlank()) {
-                if (isNotEmpty()) append("\n\n")
-                append("[Файл: ").append(attachedFileName).append("]\n")
-                append(attachedFileText.orEmpty())
-            }
-            if (isEmpty() && !imageBase64Jpeg.isNullOrBlank()) {
-                append("Опиши это изображение и ответь по его содержимому.")
-            }
-        }
-
-        if (combinedText.isBlank()) {
-            return "Пустой запрос."
-        }
-
-        val userContent: Any = if (!imageBase64Jpeg.isNullOrBlank()) {
-            JSONArray()
-                .put(
-                    JSONObject()
-                        .put("type", "text")
-                        .put("text", combinedText)
-                )
-                .put(
-                    JSONObject()
-                        .put("type", "image_url")
-                        .put(
-                            "image_url",
-                            JSONObject().put("url", "data:image/jpeg;base64,$imageBase64Jpeg")
-                        )
-                )
-        } else {
-            combinedText
-        }
-
-        val messages = JSONArray()
-            .put(
-                JSONObject()
-                    .put("role", "system")
-                    .put("content", SYSTEM_PROMPT)
-            )
-
-        synchronized(historyLock) {
-            var startIdx = (history.length() - MAX_HISTORY_MESSAGES).coerceAtLeast(0)
-            while (startIdx < history.length() &&
-                history.getJSONObject(startIdx).optString("role") != "user"
-            ) {
-                startIdx++
-            }
-            for (i in startIdx until history.length()) {
-                val item = history.getJSONObject(i)
-                messages.put(JSONObject(item.toString()))
-            }
-        }
-
-        messages.put(
-            JSONObject()
-                .put("role", "user")
-                .put("content", userContent)
-        )
-
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 60000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                setRequestProperty("Authorization", "Bearer $apiKey")
-            }
-
-            val payload = JSONObject()
-                .put("model", MODEL)
-                .put("max_tokens", 2500)
-                .put("messages", messages)
-                .toString()
-
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-
-            if (code !in 200..299) {
-                return "Ошибка сервера $code: ${raw.take(350)}"
-            }
-
-            val choices = JSONObject(raw).optJSONArray("choices")
-            val message = choices?.optJSONObject(0)?.optJSONObject("message")
-            val content = if (message != null && !message.isNull("content")) {
-                message.optString("content", "")
-            } else {
-                ""
-            }
-
-            val cleanedReply = content
-                .replace(Regex("<think>[\\s\\S]*?</think>"), "")
-                .replace(Regex("<think>[\\s\\S]*$"), "")
-                .replace(Regex("[*_`#]+"), "")
-                .trim()
-                .ifEmpty { "Модель вернула пустой ответ." }
-
-            synchronized(historyLock) {
-                history.put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("content", combinedText)
-                )
-                history.put(
-                    JSONObject()
-                        .put("role", "assistant")
-                        .put("content", cleanedReply)
-                )
-            }
-
-            cleanedReply
-        } catch (t: Throwable) {
-            "Ошибка (${t.javaClass.simpleName}): ${t.message ?: "без описания"}"
-        } finally {
-            conn?.disconnect()
-        }
+    private fun extractReplyText(rawJson: String): String {
+        val root = JSONObject(rawJson)
+        val choices = root.optJSONArray("choices") ?: return ""
+        if (choices.length() == 0) return ""
+        val firstChoice = choices.optJSONObject(0) ?: return ""
+        val message = firstChoice.optJSONObject("message") ?: return ""
+        val content = message.optString("content", "")
+        return content
+            .replace(Regex("(?s)<think>.*?</think>"), "")
+            .trim()
     }
 }

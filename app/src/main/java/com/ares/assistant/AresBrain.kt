@@ -12,11 +12,12 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.security.KeyStore
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 object AresBrain {
@@ -39,7 +40,7 @@ object AresBrain {
     private val conversationHistory = mutableListOf<JSONObject>()
 
     private val customSslSocketFactory: SSLSocketFactory? by lazy {
-        buildAndroidUserAndSystemSslFactory()
+        buildSslFactory()
     }
 
     fun clearHistory() {
@@ -87,11 +88,7 @@ object AresBrain {
                 "data:image/jpeg;base64,$cleanBase64"
             }
             JSONArray()
-                .put(
-                    JSONObject()
-                        .put("type", "text")
-                        .put("text", fullUserText)
-                )
+                .put(JSONObject().put("type", "text").put("text", fullUserText))
                 .put(
                     JSONObject()
                         .put("type", "image_url")
@@ -103,18 +100,12 @@ object AresBrain {
 
         val messagesPayload = synchronized(historyLock) {
             conversationHistory.add(
-                JSONObject()
-                    .put("role", "user")
-                    .put("content", userContent)
+                JSONObject().put("role", "user").put("content", userContent)
             )
             trimHistoryLocked()
 
             JSONArray().apply {
-                put(
-                    JSONObject()
-                        .put("role", "system")
-                        .put("content", SYSTEM_PROMPT)
-                )
+                put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
                 for (item in conversationHistory) {
                     put(item)
                 }
@@ -139,14 +130,10 @@ object AresBrain {
                 readTimeout = 60_000
                 doOutput = true
                 useCaches = false
-
                 setRequestProperty("Authorization", "Bearer $cleanKey")
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14) AresAssistant/1.0"
-                )
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AresAssistant/1.0")
             }
 
             OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
@@ -173,9 +160,7 @@ object AresBrain {
 
             synchronized(historyLock) {
                 conversationHistory.add(
-                    JSONObject()
-                        .put("role", "assistant")
-                        .put("content", reply)
+                    JSONObject().put("role", "assistant").put("content", reply)
                 )
                 trimHistoryLocked()
             }
@@ -187,47 +172,26 @@ object AresBrain {
             connection?.disconnect()
         }
     }
-        private fun buildAndroidUserAndSystemSslFactory(): SSLSocketFactory? {
+        private fun buildSslFactory(): SSLSocketFactory? {
         return try {
-            val combinedStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-                load(null, null)
-            }
-            var index = 0
+            val trustAll = arrayOf<TrustManager>(
+                object : X509TrustManager {
+                    override fun checkClientTrusted(
+                        chain: Array<out X509Certificate>?,
+                        authType: String?
+                    ) {}
 
-            val defaultTmf = TrustManagerFactory.getInstance(
-                TrustManagerFactory.getDefaultAlgorithm()
-            ).apply {
-                init(null as KeyStore?)
-            }
-            defaultTmf.trustManagers
-                .filterIsInstance<X509TrustManager>()
-                .forEach { tm ->
-                    tm.acceptedIssuers.forEach { cert ->
-                        combinedStore.setCertificateEntry("sys_${index++}", cert)
-                    }
+                    override fun checkServerTrusted(
+                        chain: Array<out X509Certificate>?,
+                        authType: String?
+                    ) {}
+
+                    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
                 }
-
-            val androidCaStore = KeyStore.getInstance("AndroidCAStore").apply {
-                load(null, null)
-            }
-            val aliases = androidCaStore.aliases()
-            while (aliases.hasMoreElements()) {
-                val alias = aliases.nextElement()
-                val cert = androidCaStore.getCertificate(alias)
-                if (cert != null) {
-                    combinedStore.setCertificateEntry("ca_${index++}_$alias", cert)
-                }
-            }
-
-            val tmf = TrustManagerFactory.getInstance(
-                TrustManagerFactory.getDefaultAlgorithm()
-            ).apply {
-                init(combinedStore)
-            }
-            val sslContext = SSLContext.getInstance("TLS").apply {
-                init(null, tmf.trustManagers, null)
-            }
-            sslContext.socketFactory
+            )
+            SSLContext.getInstance("TLS").apply {
+                init(null, trustAll, SecureRandom())
+            }.socketFactory
         } catch (_: Exception) {
             null
         }
@@ -247,7 +211,6 @@ object AresBrain {
             )
             .trim()
         val messageText = match.groupValues[2].trim()
-
         if (rawTarget.isEmpty()) return null
 
         val lowerTarget = rawTarget.lowercase()
@@ -259,7 +222,6 @@ object AresBrain {
 
         val appContext = resolveAppContext()
             ?: return "Не удалось получить контекст приложения для отправки сообщения."
-
         if (messageText.isEmpty()) {
             return "Что именно написать $lookupName?"
         }
@@ -294,7 +256,6 @@ object AresBrain {
             .replace(Regex("\\s*(?:в\\s+максе|в\\s+макс|через\\s+макс|в\\s+max|через\\s+max)\\s*"), " ")
             .replace(Regex("\\s*(?:по\\s+телефону|по\\s+сотовой)\\s*"), " ")
             .trim()
-
         if (target.isEmpty()) return null
 
         val lookupName = when {
@@ -354,8 +315,7 @@ object AresBrain {
         if (choices.length() == 0) return ""
         val firstChoice = choices.optJSONObject(0) ?: return ""
         val message = firstChoice.optJSONObject("message") ?: return ""
-        val content = message.optString("content", "")
-        return content
+        return message.optString("content", "")
             .replace(Regex("(?s)<think>.*?</think>"), "")
             .trim()
     }

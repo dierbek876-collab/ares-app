@@ -159,7 +159,8 @@ fun AresSettingsDialog(
                                 .weight(1f)
                                 .height(36.dp)
                         ) {
-                            Text(text = label, color = Color.White, fontSize = 12.sp)
+                            Text(text = label.toString(), color = Color.White, fontSize = 12.sp)
+
                         }
                     }
                 }

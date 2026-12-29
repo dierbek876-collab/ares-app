@@ -103,6 +103,10 @@ fun AresChatScreen(
     var attachedFileText by remember { mutableStateOf<String?>(null) }
     var attachmentLabel by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(Unit) {
+        AresVoice.init(context)
+    }
+
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -146,6 +150,7 @@ fun AresChatScreen(
             if (label != null) append("[$label]\n")
             if (clean.isNotEmpty()) append(clean) else append("Разбери вложение")
         }
+        AresVoice.stop()
         messages.add(AresMessage(fromUser = true, text = preview))
         inputText = ""
         attachedImageBase64 = null
@@ -161,6 +166,7 @@ fun AresChatScreen(
                 )
             }
             messages.add(AresMessage(fromUser = false, text = reply))
+            AresVoice.speak(context, reply)
             isThinking = false
         }
     }
@@ -171,7 +177,7 @@ fun AresChatScreen(
             onVoiceTextConsumed()
         }
     }
-        Column(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
@@ -193,12 +199,16 @@ fun AresChatScreen(
 
             AresOrbIndicator(
                 isListening = isListening,
-                onClick = onVoiceClick,
+                onClick = {
+                    AresVoice.stop()
+                    onVoiceClick()
+                },
                 modifier = Modifier.align(Alignment.Center)
             )
 
             TextButton(
                 onClick = {
+                    AresVoice.stop()
                     messages.clear()
                     attachedImageBase64 = null
                     attachedFileText = null
@@ -303,7 +313,10 @@ fun AresChatScreen(
             }
 
             Button(
-                onClick = onVoiceClick,
+                onClick = {
+                    AresVoice.stop()
+                    onVoiceClick()
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (isListening) AccentBlue else AccentCyan
                 ),
@@ -447,11 +460,11 @@ private fun encodeUriToBase64(context: Context, uri: Uri): String? {
         val ratio = minOf(maxSide.toFloat() / original.width, maxSide.toFloat() / original.height, 1f)
         val scaled = Bitmap.createScaledBitmap(
             original,
-            (original.width * ratio).toInt().coerceAtLeast(1),
-            (original.height * ratio).toInt().coerceAtLeast(1),
-            true
-        )
-        val out = ByteArrayOutputStream()
+original.width * ratio).toInt().coerceAtLeast(1),
+(original.height * ratio).toInt().coerceAtLeast(1),
+true
+)
+val out = ByteArrayOutputStream()
 scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
 Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
 } catch (_: Exception) {

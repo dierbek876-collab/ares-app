@@ -450,32 +450,32 @@ private fun queryDisplayName(context: Context, uri: Uri): String {
         }
     return "вложение"
 }
-
 private fun encodeUriToBase64(context: Context, uri: Uri): String? {
     return try {
         val original = context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it)
         } ?: return null
-        val maxSide = 1280
-        val ratio = minOf(maxSide.toFloat() / original.width, maxSide.toFloat() / original.height, 1f)
-        val scaled = Bitmap.createScaledBitmap(
-            original,
-original.width * ratio).toInt().coerceAtLeast(1),
-(original.height * ratio).toInt().coerceAtLeast(1),
-true
-)
-val out = ByteArrayOutputStream()
-scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-} catch (_: Exception) {
-null
+        val maxSide = 1280.0
+        val wScale = maxSide / original.width.toDouble()
+        val hScale = maxSide / original.height.toDouble()
+        val ratio = minOf(minOf(wScale, hScale), 1.0)
+        val newW = (original.width * ratio).toInt().coerceAtLeast(1)
+        val newH = (original.height * ratio).toInt().coerceAtLeast(1)
+        val scaled = Bitmap.createScaledBitmap(original, newW, newH, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    } catch (_: Exception) {
+        null
+    }
 }
-}
+
 private fun readTextFromUri(context: Context, uri: Uri): String? {
-return try {
-val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-String(bytes.copyOf(minOf(bytes.size, 24_000)), StandardCharsets.UTF_8)
-} catch (_: Exception) {
-null
-}
+    return try {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        val limit = if (bytes.size < 24_000) bytes.size else 24_000
+        String(bytes.copyOf(limit), StandardCharsets.UTF_8)
+    } catch (_: Exception) {
+        null
+    }
 }

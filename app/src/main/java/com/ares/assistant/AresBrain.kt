@@ -1,5 +1,7 @@
 package com.ares.assistant
 
+import android.app.Application
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -11,7 +13,8 @@ import java.nio.charset.StandardCharsets
 
 object AresBrain {
 
-    private const val ENDPOINT = "https://cloud.ru"
+    private const val ENDPOINT =
+        "https://" + "foundation-models.api.cloud.ru" + "/v1/chat/completions"
     private const val MODEL_NAME = "GigaChat/GigaChat-4-708B-A41"
     private const val MAX_HISTORY_MESSAGES = 20
 
@@ -37,6 +40,8 @@ object AresBrain {
         if (trimmedInput.isEmpty() && fileText.isNullOrBlank() && imageBase64.isNullOrBlank()) {
             return "Скажи или напиши вопрос."
         }
+
+        handleLocalCallCommand(trimmedInput)?.let { return it }
 
         val cleanKey = BuildConfig.ARES_API_KEY.trim().replace(Regex("\\s+"), "")
         if (cleanKey.isEmpty()) {
@@ -158,6 +163,52 @@ object AresBrain {
             "Ошибка соединения: ${e.localizedMessage ?: e.javaClass.simpleName}"
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun handleLocalCallCommand(rawText: String): String? {
+        val normalized = rawText.lowercase()
+            .replace(Regex("[.,!?;:]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val callMatch = Regex("^(?:арес\\s+|арис\\s+|алекс\\s+)?(?:позвони|набери)\\s+(.+)$")
+            .find(normalized) ?: return null
+
+        var target = callMatch.groupValues[1].trim()
+        val explicitPhone = target.contains("по телефону") || target.contains("по сотовой")
+        target = target
+            .replace(Regex("\\s*(?:в\\s+максе|в\\s+макс|через\\s+макс|в\\s+max|через\\s+max)\\s*"), " ")
+            .replace(Regex("\\s*(?:по\\s+телефону|по\\s+сотовой)\\s*"), " ")
+            .trim()
+
+        if (target.isEmpty()) return null
+
+        val lookupName = when {
+            target.startsWith("мам") -> "Мама"
+            target.startsWith("пап") -> "Папа"
+            else -> target.replaceFirstChar { it.uppercase() }
+        }
+
+        val appContext = resolveAppContext()
+            ?: return "Не удалось получить контекст приложения для звонка."
+
+        return if (explicitPhone) {
+            AresCallHelper.callByPhone(appContext, lookupName)
+            "Набираю $lookupName по телефону."
+        } else {
+            AresCallHelper.callInMax(appContext, lookupName)
+            "Открываю звонок $lookupName в MAX."
+        }
+    }
+
+    private fun resolveAppContext(): Context? {
+        return try {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            val method = activityThread.getMethod("currentApplication")
+            method.invoke(null) as? Application
+        } catch (_: Exception) {
+            null
         }
     }
 

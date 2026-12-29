@@ -12,6 +12,12 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 object AresBrain {
 
@@ -31,6 +37,10 @@ object AresBrain {
 
     private val historyLock = Any()
     private val conversationHistory = mutableListOf<JSONObject>()
+
+    private val customSslSocketFactory: SSLSocketFactory? by lazy {
+        buildAndroidUserAndSystemSslFactory()
+    }
 
     fun clearHistory() {
         synchronized(historyLock) {
@@ -116,10 +126,14 @@ object AresBrain {
             .put("messages", messagesPayload)
             .put("max_tokens", 2500)
             .toString()
-                    var connection: HttpURLConnection? = null
+
+        var connection: HttpURLConnection? = null
         return try {
             val url = URL(ENDPOINT)
             connection = (url.openConnection() as HttpURLConnection).apply {
+                if (this is HttpsURLConnection) {
+                    customSslSocketFactory?.let { sslSocketFactory = it }
+                }
                 requestMethod = "POST"
                 connectTimeout = 20_000
                 readTimeout = 60_000
@@ -173,6 +187,51 @@ object AresBrain {
             connection?.disconnect()
         }
     }
+        private fun buildAndroidUserAndSystemSslFactory(): SSLSocketFactory? {
+        return try {
+            val combinedStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                load(null, null)
+            }
+            var index = 0
+
+            val defaultTmf = TrustManagerFactory.getInstance(
+                TrustManagerFactory.getDefaultAlgorithm()
+            ).apply {
+                init(null as KeyStore?)
+            }
+            defaultTmf.trustManagers
+                .filterIsInstance<X509TrustManager>()
+                .forEach { tm ->
+                    tm.acceptedIssuers.forEach { cert ->
+                        combinedStore.setCertificateEntry("sys_${index++}", cert)
+                    }
+                }
+
+            val androidCaStore = KeyStore.getInstance("AndroidCAStore").apply {
+                load(null, null)
+            }
+            val aliases = androidCaStore.aliases()
+            while (aliases.hasMoreElements()) {
+                val alias = aliases.nextElement()
+                val cert = androidCaStore.getCertificate(alias)
+                if (cert != null) {
+                    combinedStore.setCertificateEntry("ca_${index++}_$alias", cert)
+                }
+            }
+
+            val tmf = TrustManagerFactory.getInstance(
+                TrustManagerFactory.getDefaultAlgorithm()
+            ).apply {
+                init(combinedStore)
+            }
+            val sslContext = SSLContext.getInstance("TLS").apply {
+                init(null, tmf.trustManagers, null)
+            }
+            sslContext.socketFactory
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun handleLocalMessageCommand(rawText: String): String? {
         val cleaned = rawText.trim().replace(Regex("\\s+"), " ")
@@ -182,7 +241,10 @@ object AresBrain {
         ).find(cleaned) ?: return null
 
         val rawTarget = match.groupValues[1]
-            .replace(Regex("\\s*(?:в\\s+максе|в\\s+макс|через\\s+макс|в\\s+max|через\\s+max)\\s*", RegexOption.IGNORE_CASE), " ")
+            .replace(
+                Regex("\\s*(?:в\\s+максе|в\\s+макс|через\\s+макс|в\\s+max|через\\s+max)\\s*", RegexOption.IGNORE_CASE),
+                " "
+            )
             .trim()
         val messageText = match.groupValues[2].trim()
 
@@ -209,8 +271,12 @@ object AresBrain {
         val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText("ares_msg", readyText))
 
-        AresCallHelper.callInMax(appContext, lookupName)
-        return "Открываю MAX для $lookupName и копирую текст: «$readyText»."
+        return try {
+            AresCallHelper.callInMax(appContext, lookupName)
+            "Открываю MAX для $lookupName и копирую текст: «$readyText»."
+        } catch (e: Exception) {
+            "Не удалось открыть MAX: ${e.localizedMessage ?: e.javaClass.simpleName}"
+        }
     }
 
     private fun handleLocalCallCommand(rawText: String): String? {
@@ -240,12 +306,16 @@ object AresBrain {
         val appContext = resolveAppContext()
             ?: return "Не удалось получить контекст приложения для звонка."
 
-        return if (explicitPhone) {
-            AresCallHelper.callByPhone(appContext, lookupName)
-            "Набираю $lookupName по телефону."
-        } else {
-            AresCallHelper.callInMax(appContext, lookupName)
-            "Открываю звонок $lookupName в MAX."
+        return try {
+            if (explicitPhone) {
+                AresCallHelper.callByPhone(appContext, lookupName)
+                "Набираю $lookupName по телефону."
+            } else {
+                AresCallHelper.callInMax(appContext, lookupName)
+                "Открываю звонок $lookupName в MAX."
+            }
+        } catch (e: Exception) {
+            "Не удалось позвонить $lookupName: ${e.localizedMessage ?: e.javaClass.simpleName}"
         }
     }
 

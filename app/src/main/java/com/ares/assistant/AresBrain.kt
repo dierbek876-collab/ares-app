@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets
 
 object AresBrain {
 
-    private const val ENDPOINT = "https://foundation-models.api.cloud.ru/v1/chat/completions"
+    private const val ENDPOINT = "https://cloud.ru"
     private const val MODEL_NAME = "GigaChat/GigaChat-4-708B-A41"
     private const val MAX_HISTORY_MESSAGES = 20
 
@@ -27,9 +27,14 @@ object AresBrain {
         }
     }
 
-    fun ask(userMessage: String, screenContext: String? = null): String {
-        val trimmedInput = userMessage.trim()
-        if (trimmedInput.isEmpty()) {
+    fun ask(
+        userText: String,
+        screenContext: String? = null,
+        imageBase64: String? = null,
+        fileText: String? = null
+    ): String {
+        val trimmedInput = userText.trim()
+        if (trimmedInput.isEmpty() && fileText.isNullOrBlank() && imageBase64.isNullOrBlank()) {
             return "Скажи или напиши вопрос."
         }
 
@@ -38,17 +43,45 @@ object AresBrain {
             return "Не задан API-ключ ARES_API_KEY."
         }
 
-        val fullUserText = if (!screenContext.isNullOrBlank()) {
-            "Контекст экрана:\n${screenContext.trim()}\n\nЗапрос пользователя:\n$trimmedInput"
+        val parts = mutableListOf<String>()
+        if (!screenContext.isNullOrBlank()) {
+            parts.add("Контекст экрана:\n${screenContext.trim()}")
+        }
+        if (!fileText.isNullOrBlank()) {
+            parts.add("Содержимое файла:\n${fileText.trim()}")
+        }
+        if (trimmedInput.isNotEmpty()) {
+            parts.add(trimmedInput)
+        }
+        val fullUserText = parts.joinToString("\n\n").ifEmpty { "Опиши изображение." }
+
+        val userContent: Any = if (!imageBase64.isNullOrBlank()) {
+            val cleanBase64 = imageBase64.trim()
+            val dataUrl = if (cleanBase64.startsWith("data:")) {
+                cleanBase64
+            } else {
+                "data:image/jpeg;base64,$cleanBase64"
+            }
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "text")
+                        .put("text", fullUserText)
+                )
+                .put(
+                    JSONObject()
+                        .put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", dataUrl))
+                )
         } else {
-            trimmedInput
+            fullUserText
         }
 
         val messagesPayload = synchronized(historyLock) {
             conversationHistory.add(
                 JSONObject()
                     .put("role", "user")
-                    .put("content", fullUserText)
+                    .put("content", userContent)
             )
             trimHistoryLocked()
 

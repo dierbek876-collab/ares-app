@@ -61,11 +61,25 @@ object AresBrain {
         buildSslFactory()
     }
 
-    fun clearHistory() {
+        fun clearHistory() {
         synchronized(historyLock) {
             conversationHistory.clear()
         }
     }
+
+    fun loadHistory(messages: List<AresMessage>) {
+        synchronized(historyLock) {
+            conversationHistory.clear()
+            for (msg in messages) {
+                val role = if (msg.fromUser) "user" else "assistant"
+                conversationHistory.add(
+                    JSONObject().put("role", role).put("content", msg.text)
+                )
+            }
+            trimHistoryLocked()
+        }
+    }
+
 
     fun cleanForSpeech(raw: String): String {
         return raw

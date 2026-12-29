@@ -144,7 +144,8 @@ fun AresChatScreen(
             ) {
                 Text(text = "Очистить", color = TextMuted, fontSize = 14.sp)
             }
-        } Spacer(modifier = Modifier.height(6.dp))
+        }
+                Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = when {
@@ -160,7 +161,9 @@ fun AresChatScreen(
         Spacer(modifier = Modifier.height(14.dp))
 
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages) { msg ->
@@ -193,7 +196,9 @@ fun AresChatScreen(
                 onClick = { },
                 colors = ButtonDefaults.buttonColors(containerColor = CardDark),
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(text = "Фото", color = Color.White, fontSize = 14.sp)
@@ -203,7 +208,9 @@ fun AresChatScreen(
                 onClick = { },
                 colors = ButtonDefaults.buttonColors(containerColor = CardDark),
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(text = "Файл", color = Color.White, fontSize = 14.sp)
@@ -215,7 +222,9 @@ fun AresChatScreen(
                     containerColor = if (isListening) AccentBlue else AccentCyan
                 ),
                 shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.weight(1f).height(44.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
                 contentPadding = PaddingValues(0.dp)
             ) {
                 Text(
@@ -331,17 +340,3 @@ fun AresOrbIndicator(
         drawCircle(color = AccentCyan, radius = size.minDimension * 0.095f, center = center)
     }
 }
-}
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = when {
-                isListening -> "Слушаю..."
-                isThinking -> "Думаю..."
-                else -> "Готово"
-            },
-            color = if (isListening || isThinking) AccentCyan else TextMuted,
-            fontSize = 13.sp,
-            modifier = Modifier.align(Alignment.CenterHorizontally)
-        )

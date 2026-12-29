@@ -1,12 +1,8 @@
 package com.ares.assistant
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -16,12 +12,33 @@ import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
 
-    private var speechRecognizer: SpeechRecognizer? = null
+    private var wakeListener: AresWakeListener? = null
     private val isListening = mutableStateOf(false)
     private val voiceText = mutableStateOf("")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        wakeListener = AresWakeListener(
+            context = this,
+            onStateChanged = { isDictating, _ ->
+                runOnUiThread {
+                    isListening.value = isDictating
+                }
+            },
+            onCommandReady = { finalText ->
+                runOnUiThread {
+                    isListening.value = false
+                    if (finalText.isNotBlank()) {
+                        voiceText.value = finalText
+                    }
+                }
+            }
+        )
+
+        if (hasAudioPermission()) {
+            wakeListener?.start()
+        }
 
         setContent {
             MaterialTheme {
@@ -35,10 +52,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun hasAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
     private fun toggleVoiceInput() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (!hasAudioPermission()) {
             ActivityCompat.requestPermissions(
                 this,
                 arrayOf(Manifest.permission.RECORD_AUDIO),
@@ -48,62 +68,47 @@ class MainActivity : ComponentActivity() {
         }
 
         if (isListening.value) {
-            stopVoiceInput()
+            isListening.value = false
+            wakeListener?.stop()
+            wakeListener?.start()
             return
         }
 
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
-
-        if (speechRecognizer == null) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-        }
-
-        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                isListening.value = true
-            }
-
-            override fun onResults(results: Bundle?) {
-                val text = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                isListening.value = false
-                if (!text.isNullOrBlank()) {
-                    voiceText.value = text
-                }
-            }
-
-            override fun onError(error: Int) {
-                isListening.value = false
-            }
-
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-        }
-        speechRecognizer?.startListening(intent)
+        AresVoice.stop()
+        wakeListener?.beginDictationNow()
     }
 
-    private fun stopVoiceInput() {
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101 &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            wakeListener?.beginDictationNow()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (hasAudioPermission()) {
+            wakeListener?.start()
+        }
+    }
+
+    override fun onPause() {
+        wakeListener?.stop()
         isListening.value = false
-        speechRecognizer?.stopListening()
+        super.onPause()
     }
 
     override fun onDestroy() {
-        speechRecognizer?.destroy()
-        speechRecognizer = null
+        wakeListener?.stop()
+        wakeListener = null
         super.onDestroy()
     }
 }

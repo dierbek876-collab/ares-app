@@ -1,54 +1,20 @@
 package com.ares.assistant
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.provider.OpenableColumns
-import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -57,88 +23,113 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
-
-data class AresMessage(
-    val fromUser: Boolean,
-    val text: String
-)
-
-private val BgDark = Color(0xFF060E17)
-private val CardDark = Color(0xFF101B29)
-private val UserBubble = Color(0xFF007693)
-private val AccentCyan = Color(0xFF16C2E8)
-private val AccentBlue = Color(0xFF4F6BFF)
-private val TextMuted = Color(0xFF8EA1B4)
 
 @Composable
-fun AresChatScreen(
-    isListening: Boolean,
-    voiceText: String,
-    onVoiceTextConsumed: () -> Unit,
-    onVoiceClick: () -> Unit
+fun AresCoreOrb(
+    isActive: Boolean,
+    size: Dp = 180.dp,
+    onClick: () -> Unit = {}
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val messages = remember {
-        mutableStateListOf(
-            AresMessage(
-                fromUser = false,
-                text = "На связи. Пиши, диктуй голосом или прикрепляй фото и файлы."
+    val transition = rememberInfiniteTransition(label = "ares_core")
+    val spinDuration = if (isActive) 1600 else 5200
+
+    val outerAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = spinDuration, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "outer"
+    )
+
+    val innerAngle by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = (spinDuration * 0.7f).toInt(), easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "inner"
+    )
+
+    val pulse by transition.animateFloat(
+        initialValue = 0.86f,
+        targetValue = if (isActive) 1.08f else 0.96f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (isActive) 650 else 1800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    val primaryGlow = if (isActive) Color(0xFF00F0FF) else Color(0xFF38BDF8)
+    val accentGlow = if (isActive) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
             )
-        )
-    }
-    var inputText by remember { mutableStateOf("") }
-    var isThinking by remember { mutableStateOf(false) }
-    var attachedImageBase64 by remember { mutableStateOf<String?>(null) }
-    var attachedFileText by remember { mutableStateOf<String?>(null) }
-    var attachmentLabel by remember { mutableStateOf<String?>(null) }
+    ) {
+        Canvas(modifier = Modifier.size(size)) {
+            val w = this.size.width
+            val h = this.size.height
+            val center = Offset(w / 2f, h / 2f)
+            val baseRadius = minOf(w, h) / 2f
 
-    LaunchedEffect(Unit) {
-        AresVoice.init(context)
-    }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        primaryGlow.copy(alpha = if (isActive) 0.48f else 0.25f),
+                        accentGlow.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = baseRadius * pulse
+                ),
+                radius = baseRadius * pulse,
+                center = center
+            )
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val encoded = withContext(Dispatchers.IO) { encodeUriToBase64(context, uri) }
-                if (encoded != null) {
-                    attachedImageBase64 = encoded
-                    attachmentLabel = "Фото: ${queryDisplayName(context, uri)}"
-                } else {
-                    messages.add(AresMessage(fromUser = false, text = "Не удалось прочитать фото."))
-                }
+            rotate(outerAngle, pivot = center) {
+                val inset = baseRadius * 0.14f
+                val arcSize = Size((baseRadius - inset) * 2f, (baseRadius - inset) * 2f)
+                val topLeft = Offset(center.x - arcSize.width / 2f, center.y - arcSize.height / 2f)
+                val stroke = Stroke(width = baseRadius * 0.055f, cap = StrokeCap.Round)
+                drawArc(primaryGlow, 0f, 85f, false, topLeft, arcSize, style = stroke)
+                drawArc(accentGlow, 120f, 85f, false, topLeft, arcSize, style = stroke)
+                drawArc(primaryGlow, 240f, 85f, false, topLeft, arcSize, style = stroke)
             }
+
+            rotate(innerAngle, pivot = center) {
+                val inset = baseRadius * 0.34f
+                val arcSize = Size((baseRadius - inset) * 2f, (baseRadius - inset) * 2f)
+                val topLeft = Offset(center.x - arcSize.width / 2f, center.y - arcSize.height / 2f)
+                val stroke = Stroke(width = baseRadius * 0.04f, cap = StrokeCap.Round)
+                drawArc(Color.White.copy(alpha = 0.9f), 20f, 110f, false, topLeft, arcSize, style = stroke)
+                drawArc(primaryGlow.copy(alpha = 0.85f), 200f, 110f, false, topLeft, arcSize, style = stroke)
+            }
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White, primaryGlow, Color.Transparent),
+                    center = center,
+                    radius = baseRadius * 0.32f * pulse
+                ),
+                radius = baseRadius * 0.32f * pulse,
+                center = center
+            )
         }
     }
-
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val text = withContext(Dispatchers.IO) { readTextFromUri(context, uri) }
-                if (!text.isNullOrBlank()) {
-                    attachedFileText = text
-                    attachmentLabel = "Файл: ${queryDisplayName(context, uri)}"
-                } else {
-                    messages.add(AresMessage(fromUser = false, text = "Файл пустой или не текстовый."))
-                }
-            }
-        }
-    }
-
+}
     fun sendMessage(raw: String) {
         val clean = raw.trim()
         val img = attachedImageBase64
@@ -177,6 +168,7 @@ fun AresChatScreen(
             onVoiceTextConsumed()
         }
     }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -198,7 +190,7 @@ fun AresChatScreen(
             )
 
             AresOrbIndicator(
-                isListening = isListening,
+                isListening = isListening || isThinking,
                 onClick = {
                     AresVoice.stop()
                     onVoiceClick()
@@ -277,7 +269,6 @@ fun AresChatScreen(
                     }
             )
         }
-
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
@@ -380,63 +371,105 @@ fun AresOrbIndicator(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scale by animateFloatAsState(
-        targetValue = if (isListening) 1.18f else 1f,
-        animationSpec = tween(durationMillis = 180),
-        label = "orbScale"
+    val transition = rememberInfiniteTransition(label = "ares_core")
+    val spinDuration = if (isListening) 1600 else 5200
+
+    val outerAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = spinDuration, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "outer"
     )
-    val rotation = remember { Animatable(0f) }
 
-    LaunchedEffect(isListening) {
-        if (isListening) {
-            rotation.animateTo(
-                targetValue = rotation.value - 360f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1300, easing = LinearEasing),
-                    repeatMode = RepeatMode.Restart
-                )
-            )
-        } else {
-            rotation.animateTo(targetValue = 0f, animationSpec = tween(durationMillis = 220))
-        }
-    }
+    val innerAngle by transition.animateFloat(
+        initialValue = 360f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = (spinDuration * 0.7f).toInt(),
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "inner"
+    )
 
-    Canvas(
+    val pulse by transition.animateFloat(
+        initialValue = 0.86f,
+        targetValue = if (isListening) 1.08f else 0.96f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = if (isListening) 650 else 1800,
+                easing = FastOutSlowInEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    val primaryGlow = if (isListening) Color(0xFF00F0FF) else Color(0xFF38BDF8)
+    val accentGlow = if (isListening) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(116.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                rotationZ = rotation.value
-            }
-            .clickable { onClick() }
+            .size(124.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
     ) {
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val outerRadius = size.minDimension * 0.45f
-        val innerRadius = size.minDimension * 0.34f
+        Canvas(modifier = Modifier.size(124.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val baseRadius = size.minDimension / 2f
 
-        drawArc(
-            brush = Brush.sweepGradient(listOf(AccentCyan, AccentBlue, AccentCyan)),
-            startAngle = 140f,
-            sweepAngle = 190f,
-            useCenter = false,
-            topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
-            size = Size(outerRadius * 2f, outerRadius * 2f),
-            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-        )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        primaryGlow.copy(alpha = if (isListening) 0.48f else 0.25f),
+                        accentGlow.copy(alpha = 0.12f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = baseRadius * pulse
+                ),
+                radius = baseRadius * pulse,
+                center = center
+            )
 
-        drawArc(
-            color = AccentCyan,
-            startAngle = 20f,
-            sweepAngle = 95f,
-            useCenter = false,
-            topLeft = Offset(center.x - innerRadius, center.y - innerRadius),
-            size = Size(innerRadius * 2f, innerRadius * 2f),
-            style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-        )
+            rotate(outerAngle, pivot = center) {
+                val inset = baseRadius * 0.14f
+                val arcSize = Size((baseRadius - inset) * 2f, (baseRadius - inset) * 2f)
+                val topLeft = Offset(center.x - arcSize.width / 2f, center.y - arcSize.height / 2f)
+                val stroke = Stroke(width = baseRadius * 0.055f, cap = StrokeCap.Round)
+                drawArc(primaryGlow, 0f, 85f, false, topLeft, arcSize, style = stroke)
+                drawArc(accentGlow, 120f, 85f, false, topLeft, arcSize, style = stroke)
+                drawArc(primaryGlow, 240f, 85f, false, topLeft, arcSize, style = stroke)
+            }
 
-        drawCircle(color = Color(0xFF0E293B), radius = size.minDimension * 0.22f, center = center)
-        drawCircle(color = AccentCyan, radius = size.minDimension * 0.095f, center = center)
+            rotate(innerAngle, pivot = center) {
+                val inset = baseRadius * 0.34f
+                val arcSize = Size((baseRadius - inset) * 2f, (baseRadius - inset) * 2f)
+                val topLeft = Offset(center.x - arcSize.width / 2f, center.y - arcSize.height / 2f)
+                val stroke = Stroke(width = baseRadius * 0.04f, cap = StrokeCap.Round)
+                drawArc(Color.White.copy(alpha = 0.9f), 20f, 110f, false, topLeft, arcSize, style = stroke)
+                drawArc(primaryGlow.copy(alpha = 0.85f), 200f, 110f, false, topLeft, arcSize, style = stroke)
+            }
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White, primaryGlow, Color.Transparent),
+                    center = center,
+                    radius = baseRadius * 0.32f * pulse
+                ),
+                radius = baseRadius * 0.32f * pulse,
+                center = center
+            )
+        }
     }
 }
 
@@ -450,6 +483,7 @@ private fun queryDisplayName(context: Context, uri: Uri): String {
         }
     return "вложение"
 }
+
 private fun encodeUriToBase64(context: Context, uri: Uri): String? {
     return try {
         val original = context.contentResolver.openInputStream(uri)?.use {

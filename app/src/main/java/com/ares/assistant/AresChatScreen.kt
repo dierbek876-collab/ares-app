@@ -1,148 +1,178 @@
 package com.ares.assistant
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.provider.OpenableColumns
-import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 
-data class AresMessage(
-    val fromUser: Boolean,
-    val text: String
-)
-
-private val BgDark = Color(0xFF060E17)
-private val CardDark = Color(0xFF101B29)
-private val UserBubble = Color(0xFF007693)
-private val AccentCyan = Color(0xFF16C2E8)
-private val AccentBlue = Color(0xFF4F6BFF)
-private val TextMuted = Color(0xFF8EA1B4)
-
-@Composable
-fun AresChatScreen(
-    isListening: Boolean,
-    voiceText: String,
-    onVoiceTextConsumed: () -> Unit,
-    onVoiceClick: () -> Unit
+class AresWakeListener(
+    private val context: Context,
+    private val onStateChanged: (isDictating: Boolean, draftText: String) -> Unit,
+    private val onCommandReady: (finalText: String) -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val messages = remember {
-        mutableStateListOf(
-            AresMessage(
-                fromUser = false,
-                text = "На связи. Пиши, диктуй голосом или прикрепляй фото и файлы."
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var recognizer: SpeechRecognizer? = null
+    private var dictating = false
+    private var beepMuted = false
+    private val buffer = StringBuilder()
+
+    private val stopRegex = Regex(
+        "[\\s,.:;!?]*хорошо[.!?\\s]*$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun start() {}
+
+    fun beginDictationNow() {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return
+        dictating = true
+        buffer.clear()
+        onStateChanged(true, "")
+        mainHandler.post {
+            ensureRecognizer()
+            listenOnce()
+        }
+    }
+
+    fun stop() {
+        dictating = false
+        buffer.clear()
+        mainHandler.removeCallbacksAndMessages(null)
+        mainHandler.post {
+            recognizer?.stopListening()
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+            setBeepMuted(false)
+        }
+        onStateChanged(false, "")
+    }
+
+    private fun setBeepMuted(mute: Boolean) {
+        if (mute && !AresSettings.isMuteBeepEnabled(context)) return
+        val am = audioManager ?: return
+        if (beepMuted == mute) return
+        beepMuted = mute
+        val direction = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                am.adjustStreamVolume(AudioManager.STREAM_SYSTEM, direction, 0)
+                am.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, direction, 0)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun ensureRecognizer() {
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext).apply {
+                setRecognitionListener(listener)
+            }
+        }
+    }
+
+    private fun listenOnce() {
+        if (!dictating) return
+        setBeepMuted(true)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-        )
-    }
-    var inputText by remember { mutableStateOf("") }
-    var isThinking by remember { mutableStateOf(false) }
-    var attachedImageBase64 by remember { mutableStateOf<String?>(null) }
-    var attachedFileText by remember { mutableStateOf<String?>(null) }
-    var attachmentLabel by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        AresVoice.init(context)
-    }
-
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val encoded = withContext(Dispatchers.IO) { encodeUriToBase64(context, uri) }
-                if (encoded != null) {
-                    attachedImageBase64 = encoded
-                    attachmentLabel = "Фото: ${queryDisplayName(context, uri)}"
-                } else {
-                    messages.add(AresMessage(fromUser = false, text = "Не удалось прочитать фото."))
-                }
-            }
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            recognizer?.startListening(intent)
+        } catch (_: Exception) {
+            setBeepMuted(false)
+            dictating = false
+            onStateChanged(false, "")
         }
     }
 
-    val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                val text = withContext(Dispatchers.IO) { readTextFromUri(context, uri) }
-                if (!text.isNullOrBlank()) {
-                    attachedFileText = text
-                    attachmentLabel = "Файл: ${queryDisplayName(context, uri)}"
-                } else {
-                    messages.add(AresMessage(fromUser = false, text = "Файл пустой или не текстовый."))
-                }
+    private fun processChunk(raw: String, isFinal: Boolean) {
+        if (!dictating) return
+        val chunk = raw.trim()
+        if (chunk.isEmpty()) return
+
+        val hasStopWord = stopRegex.containsMatchIn(chunk)
+        val cleaned = chunk.replace(stopRegex, "").trim()
+
+        val combined = buildString {
+            if (buffer.isNotEmpty()) append(buffer.toString().trim())
+            if (cleaned.isNotEmpty()) {
+                if (isNotEmpty()) append(' ')
+                append(cleaned)
+            }
+        }.trim()
+
+        if (hasStopWord || isFinal) {
+            dictating = false
+            buffer.clear()
+            mainHandler.postDelayed({ setBeepMuted(false) }, 250L)
+            onStateChanged(false, "")
+            if (combined.isNotEmpty()) {
+                onCommandReady(combined)
+            }
+            return
+        }
+
+        onStateChanged(true, combined)
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {
+            mainHandler.postDelayed({ setBeepMuted(false) }, 200L)
+        }
+
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {
+            setBeepMuted(true)
+        }
+
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+
+        override fun onPartialResults(partialResults: Bundle?) {
+            val text = partialResults
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                .orEmpty()
+            processChunk(text, isFinal = false)
+        }
+
+        override fun onResults(results: Bundle?) {
+            val text = results
+                ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull()
+                .orEmpty()
+            processChunk(text, isFinal = true)
+            mainHandler.postDelayed({ setBeepMuted(false) }, 250L)
+        }
+
+        override fun onError(error: Int) {
+            val leftover = buffer.toString().trim()
+            dictating = false
+            buffer.clear()
+            mainHandler.postDelayed({ setBeepMuted(false) }, 250L)
+            onStateChanged(false, "")
+            if (leftover.isNotEmpty()) {
+                onCommandReady(leftover)
             }
         }
     }
-
-    
-
+}
     fun sendMessage(raw: String) {
         val clean = raw.trim()
         val img = attachedImageBase64
@@ -170,6 +200,7 @@ fun AresChatScreen(
                 )
             }
             messages.add(AresMessage(fromUser = false, text = reply))
+            sessions = AresChatHistoryStore.upsertSession(context, currentSessionId, messages)
             AresVoice.speak(context, reply)
             isThinking = false
         }
@@ -196,9 +227,9 @@ fun AresChatScreen(
             Text(
                 text = "АРЕС",
                 color = AccentCyan,
-                fontSize = 22.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 4.sp,
+                letterSpacing = 3.sp,
                 modifier = Modifier.align(Alignment.CenterStart)
             )
 
@@ -211,18 +242,22 @@ fun AresChatScreen(
                 modifier = Modifier.align(Alignment.Center)
             )
 
-            TextButton(
-                onClick = {
-                    AresVoice.stop()
-                    messages.clear()
-                    attachedImageBase64 = null
-                    attachedFileText = null
-                    attachmentLabel = null
-                    AresBrain.clearHistory()
-                },
-                modifier = Modifier.align(Alignment.CenterEnd)
-            ) {
-                Text(text = "Очистить", color = TextMuted, fontSize = 14.sp)
+            Row(modifier = Modifier.align(Alignment.CenterEnd)) {
+                TextButton(
+                    onClick = {
+                        sessions = AresChatHistoryStore.loadSessions(context)
+                        showHistory = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text(text = "История", color = AccentCyan, fontSize = 12.sp)
+                }
+                TextButton(
+                    onClick = { showSettings = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    Text(text = "Опции", color = TextMuted, fontSize = 12.sp)
+                }
             }
         }
 
@@ -376,6 +411,47 @@ fun AresChatScreen(
             }
         }
     }
+
+    if (showHistory) {
+        AresHistoryDialog(
+            sessions = sessions,
+            currentSessionId = currentSessionId,
+            onNewChat = {
+                AresVoice.stop()
+                currentSessionId = UUID.randomUUID().toString()
+                messages.clear()
+                messages.add(AresMessage(fromUser = false, text = "Новый чат открыт. Слушаю."))
+                AresBrain.clearHistory()
+                showHistory = false
+            },
+            onSelect = { selected ->
+                AresVoice.stop()
+                currentSessionId = selected.id
+                messages.clear()
+                messages.addAll(selected.messages)
+                AresBrain.loadHistory(selected.messages)
+                showHistory = false
+            },
+            onDelete = { target ->
+                sessions = AresChatHistoryStore.deleteSession(context, target.id)
+                if (target.id == currentSessionId) {
+                    currentSessionId = UUID.randomUUID().toString()
+                    messages.clear()
+                    AresBrain.clearHistory()
+                }
+            },
+            onDismiss = { showHistory = false }
+        )
+    }
+
+    if (showSettings) {
+        AresSettingsDialog(
+            onModeApplied = { statusText ->
+                messages.add(AresMessage(fromUser = false, text = statusText))
+            },
+            onDismiss = { showSettings = false }
+        )
+    }
 }
 
 @Composable
@@ -429,14 +505,14 @@ fun AresOrbIndicator(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .size(124.dp)
+            .size(116.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
             )
     ) {
-        Canvas(modifier = Modifier.size(124.dp)) {
+        Canvas(modifier = Modifier.size(116.dp)) {
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseRadius = size.minDimension / 2f
 
@@ -506,23 +582,22 @@ private fun encodeUriToBase64(context: Context, uri: Uri): String? {
         val wScale = maxSide / original.width.toDouble()
         val hScale = maxSide / original.height.toDouble()
         val ratio = minOf(minOf(wScale, hScale), 1.0)
-        val newW = (original.width * ratio).toInt().coerceAtLeast(1)
-        val newH = (original.height * ratio).toInt().coerceAtLeast(1)
-        val scaled = Bitmap.createScaledBitmap(original, newW, newH, true)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-    } catch (_: Exception) {
-        null
-    }
+val newW = (original.width * ratio).toInt().coerceAtLeast(1)
+val newH = (original.height * ratio).toInt().coerceAtLeast(1)
+val scaled = Bitmap.createScaledBitmap(original, newW, newH, true)
+val out = ByteArrayOutputStream()
+scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+} catch (_: Exception) {
+null
 }
-
+}
 private fun readTextFromUri(context: Context, uri: Uri): String? {
-    return try {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-        val limit = if (bytes.size < 24_000) bytes.size else 24_000
-        String(bytes.copyOf(limit), StandardCharsets.UTF_8)
-    } catch (_: Exception) {
-        null
-    }
+return try {
+val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+val limit = if (bytes.size < 24_000) bytes.size else 24_000
+String(bytes.copyOf(limit), StandardCharsets.UTF_8)
+} catch (_: Exception) {
+null
+}
 }

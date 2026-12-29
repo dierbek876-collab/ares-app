@@ -1,5 +1,14 @@
 package com.ares.assistant
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -49,12 +58,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 
 data class AresMessage(
     val fromUser: Boolean,
@@ -75,6 +87,7 @@ fun AresChatScreen(
     onVoiceTextConsumed: () -> Unit,
     onVoiceClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val messages = remember {
         mutableStateListOf(
@@ -86,16 +99,66 @@ fun AresChatScreen(
     }
     var inputText by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
+    var attachedImageBase64 by remember { mutableStateOf<String?>(null) }
+    var attachedFileText by remember { mutableStateOf<String?>(null) }
+    var attachmentLabel by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) { encodeUriToBase64(context, uri) }
+                if (encoded != null) {
+                    attachedImageBase64 = encoded
+                    attachmentLabel = "Фото: ${queryDisplayName(context, uri)}"
+                } else {
+                    messages.add(AresMessage(fromUser = false, text = "Не удалось прочитать фото."))
+                }
+            }
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val text = withContext(Dispatchers.IO) { readTextFromUri(context, uri) }
+                if (!text.isNullOrBlank()) {
+                    attachedFileText = text
+                    attachmentLabel = "Файл: ${queryDisplayName(context, uri)}"
+                } else {
+                    messages.add(AresMessage(fromUser = false, text = "Файл пустой или не текстовый."))
+                }
+            }
+        }
+    }
 
     fun sendMessage(raw: String) {
         val clean = raw.trim()
-        if (clean.isEmpty() || isThinking) return
-        messages.add(AresMessage(fromUser = true, text = clean))
+        val img = attachedImageBase64
+        val doc = attachedFileText
+        val label = attachmentLabel
+        if ((clean.isEmpty() && img == null && doc == null) || isThinking) return
+
+        val preview = buildString {
+            if (label != null) append("[$label]\n")
+            if (clean.isNotEmpty()) append(clean) else append("Разбери вложение")
+        }
+        messages.add(AresMessage(fromUser = true, text = preview))
         inputText = ""
+        attachedImageBase64 = null
+        attachedFileText = null
+        attachmentLabel = null
         isThinking = true
         scope.launch {
             val reply = withContext(Dispatchers.IO) {
-                AresBrain.ask(userText = clean)
+                AresBrain.ask(
+                    userText = clean,
+                    imageBase64 = img,
+                    fileText = doc
+                )
             }
             messages.add(AresMessage(fromUser = false, text = reply))
             isThinking = false
@@ -108,8 +171,7 @@ fun AresChatScreen(
             onVoiceTextConsumed()
         }
     }
-
-    Column(
+        Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BgDark)
@@ -138,6 +200,9 @@ fun AresChatScreen(
             TextButton(
                 onClick = {
                     messages.clear()
+                    attachedImageBase64 = null
+                    attachedFileText = null
+                    attachmentLabel = null
                     AresBrain.clearHistory()
                 },
                 modifier = Modifier.align(Alignment.CenterEnd)
@@ -145,7 +210,8 @@ fun AresChatScreen(
                 Text(text = "Очистить", color = TextMuted, fontSize = 14.sp)
             }
         }
-                Spacer(modifier = Modifier.height(6.dp))
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = when {
@@ -186,6 +252,22 @@ fun AresChatScreen(
             }
         }
 
+        if (attachmentLabel != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Прикреплено — $attachmentLabel (нажми, чтобы убрать)",
+                color = AccentCyan,
+                fontSize = 12.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        attachedImageBase64 = null
+                        attachedFileText = null
+                        attachmentLabel = null
+                    }
+            )
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
 
         Row(
@@ -193,7 +275,11 @@ fun AresChatScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
-                onClick = { },
+                onClick = {
+                    photoPicker.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = CardDark),
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier
@@ -205,7 +291,7 @@ fun AresChatScreen(
             }
 
             Button(
-                onClick = { },
+                onClick = { filePicker.launch(arrayOf("*/*")) },
                 colors = ButtonDefaults.buttonColors(containerColor = CardDark),
                 shape = RoundedCornerShape(22.dp),
                 modifier = Modifier
@@ -339,4 +425,44 @@ fun AresOrbIndicator(
         drawCircle(color = Color(0xFF0E293B), radius = size.minDimension * 0.22f, center = center)
         drawCircle(color = AccentCyan, radius = size.minDimension * 0.095f, center = center)
     }
+}
+
+private fun queryDisplayName(context: Context, uri: Uri): String {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val name = cursor.getString(0)
+                if (!name.isNullOrBlank()) return name
+            }
+        }
+    return "вложение"
+}
+
+private fun encodeUriToBase64(context: Context, uri: Uri): String? {
+    return try {
+        val original = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it)
+        } ?: return null
+        val maxSide = 1280
+        val ratio = minOf(maxSide.toFloat() / original.width, maxSide.toFloat() / original.height, 1f)
+        val scaled = Bitmap.createScaledBitmap(
+            original,
+            (original.width * ratio).toInt().coerceAtLeast(1),
+            (original.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
+        val out = ByteArrayOutputStream()
+scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+} catch (_: Exception) {
+null
+}
+}
+private fun readTextFromUri(context: Context, uri: Uri): String? {
+return try {
+val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+String(bytes.copyOf(minOf(bytes.size, 24_000)), StandardCharsets.UTF_8)
+} catch (_: Exception) {
+null
+}
 }

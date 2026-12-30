@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,19 +45,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AresChatScreen(
+    isListening: Boolean = false,
     voiceText: String = "",
     onVoiceTextConsumed: () -> Unit = {},
     onVoiceClick: () -> Unit = {},
     onSendToBrain: suspend (List<AresMessage>, AresMode) -> String = { history, mode ->
-        AresBrain.ask(history, mode).getOrElse { err ->
-            "Ошибка: ${err.message ?: "не удалось получить ответ"}"
-        }
+        AresBrain.ask(history, mode).toString()
     }
 ) {
     val context = LocalContext.current
@@ -138,7 +137,11 @@ fun AresChatScreen(
                     titleContentColor = Color.White,
                     actionIconContentColor = Color.White
                 ),
-                title = { Text(text = "АРЕС · ${mode.title}") },
+                title = {
+                    Text(
+                        text = if (isListening) "АРЕС · слушаю…" else "АРЕС · ${mode.title}"
+                    )
+                },
                 actions = {
                     IconButton(onClick = {
                         messages = emptyList()
@@ -211,11 +214,7 @@ fun AresChatScreen(
                     }
                     runCatching { speechLauncher.launch(intent) }
                 }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "Голос",
-                        tint = Color(0xFFA29BFE)
-                    )
+                    Text(text = "🎤", fontSize = 18.sp)
                 }
 
                 OutlinedTextField(

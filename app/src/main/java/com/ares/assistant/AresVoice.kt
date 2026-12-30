@@ -8,11 +8,24 @@ import android.widget.Toast
 import java.util.Locale
 
 class AresVoice(context: Context) : TextToSpeech.OnInitListener {
+    companion object {
+        @Volatile
+        private var current: AresVoice? = null
+
+        fun stop() {
+            current?.stop()
+        }
+    }
+
     private val appContext = context.applicationContext
     private var tts: TextToSpeech? = TextToSpeech(appContext, this, "org.woheller69.ttsengine")
     private var isReady = false
     private var pendingText: String? = null
     private var triedFallback = false
+
+    init {
+        current = this
+    }
 
     private fun showTip(msg: String) {
         Handler(Looper.getMainLooper()).post {
@@ -61,15 +74,19 @@ class AresVoice(context: Context) : TextToSpeech.OnInitListener {
             showTip("TTS: не удалось озвучить фразу")
         }
     }
+
     fun stop() {
         pendingText = null
         tts?.stop()
     }
 
     fun release() {
-        tts?.stop()
+        stop()
         tts?.shutdown()
         tts = null
         isReady = false
+        if (current === this) {
+            current = null
+        }
     }
 }

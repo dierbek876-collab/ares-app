@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://android.com"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="#000000"
+    android:gravity="center_horizontal"
+    android:orientation="vertical"
+    android:padding="28dp">
+
+    <TextView
+        android:id="@+id/tvAresTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:letterSpacing="0.2"
+        android:text="АРЕС"
+        android:textColor="#29B6F6"
+        android:textSize="26sp"
+        android:textStyle="bold" />
+
+    <ImageView
+        android:id="@+id/ivAresCore"
+        android:layout_width="132dp"
+        android:layout_height="132dp"
+        android:layout_marginTop="24dp"
+        android:layout_marginBottom="24dp"
+        android:contentDescription="Ядро Арес"
+        android:src="@drawable/ic_ares_core" />
+
+    <TextView
+        android:id="@+id/tvAresPartial"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:minHeight="64dp"
+        android:text="Слушаю..."
+        android:textColor="#4FC3F7"
+        android:textSize="20sp" />
+
+    <TextView
+        android:id="@+id/tvAresLang"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="русский (Россия)"
+        android:textColor="#1E88E5"
+        android:textSize="14sp" />
+</LinearLayout>

@@ -61,6 +61,10 @@ class AresVoice(context: Context) : TextToSpeech.OnInitListener {
             showTip("TTS: не удалось озвучить фразу")
         }
     }
+    fun stop() {
+        pendingText = null
+        tts?.stop()
+    }
 
     fun release() {
         tts?.stop()

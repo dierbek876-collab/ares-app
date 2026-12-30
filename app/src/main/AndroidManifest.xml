@@ -1,71 +1,67 @@
-package com.ares.assistant
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.widget.Toast
-import java.util.Locale
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
-class AresVoice(context: Context) : TextToSpeech.OnInitListener {
-    private val appContext = context.applicationContext
-    private var tts: TextToSpeech? = TextToSpeech(appContext, this, "org.woheller69.ttsengine")
-    private var isReady = false
-    private var pendingText: String? = null
-    private var triedFallback = false
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="org.woheller69.ttsengine" />
+        <package android:name="ru.oneme.app" />
+    </queries>
 
-    private fun showTip(msg: String) {
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
-        }
-    }
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_ares_foreground"
+        android:label="АРЕС"
+        android:roundIcon="@drawable/ic_ares_foreground"
+        android:supportsRtl="true">
 
-    override fun onInit(status: Int) {
-        if (status != TextToSpeech.SUCCESS) {
-            if (!triedFallback) {
-                triedFallback = true
-                tts?.shutdown()
-                tts = TextToSpeech(appContext, this)
-            } else {
-                showTip("TTS ошибка запуска: $status")
-            }
-            return
-        }
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
-        val langResult = tts?.setLanguage(Locale("ru", "RU"))
-        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-            langResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            showTip("TTS: русский язык не найден ($langResult)")
-            return
-        }
+        <service
+            android:name=".AresScreenService"
+            android:exported="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/ares_accessibility" />
+        </service>
 
-        tts?.setPitch(0.92f)
-        tts?.setSpeechRate(0.92f)
-        isReady = true
-        pendingText?.let {
-            speak(it)
-            pendingText = null
-        }
-    }
+        <service
+            android:name=".AresShakeOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Quick voice assistant overlay on shake" />
+        </service>
 
-    fun speak(text: String) {
-        val clean = text.trim()
-        if (clean.isEmpty()) return
-        if (!isReady) {
-            pendingText = clean
-            return
-        }
-        val res = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "ares_reply")
-        if (res == TextToSpeech.ERROR) {
-            showTip("TTS: не удалось озвучить фразу")
-        }
-    }
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false" />
+    </application>
 
-    fun release() {
-        tts?.stop()
-        tts?.shutdown()
-        tts = null
-        isReady = false
-    }
-}
+</manifest>

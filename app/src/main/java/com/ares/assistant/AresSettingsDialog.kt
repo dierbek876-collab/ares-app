@@ -145,24 +145,23 @@ fun AresSettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(
-                        "Дом" to AresMode.HOME,
-                        "Школа" to AresMode.SCHOOL,
-                        "Улица" to AresMode.STREET
-                    ).forEach { (label, mode) ->
-                        Button(
-                            onClick = { onModeApplied(AresModeManager.applyMode(context, mode)) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF152233)),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
-                        ) {
-                            Text(text = label.toString(), color = Color.White, fontSize = 12.sp)
+                    val modes = listOf(
+                            "Быстрый" to AresMode.FAST,
+                            "Умный" to AresMode.SMART,
+                            "Творческий" to AresMode.CREATIVE
+                        )
 
+                        for ((label, mode) in modes) {
+                            val isSelected = selectedMode == mode
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedMode = mode
+                                    AresModeManager.setMode(context, mode)
+                                },
+                                label = { Text(text = label) }
+                            )
                         }
-                    }
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {

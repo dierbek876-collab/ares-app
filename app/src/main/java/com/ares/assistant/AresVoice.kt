@@ -1,70 +1,71 @@
 package com.ares.assistant
 
 import android.content.Context
-import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.widget.Toast
 import java.util.Locale
 
-object AresVoice {
-
-    private var tts: TextToSpeech? = null
-    private var ready = false
+class AresVoice(context: Context) : TextToSpeech.OnInitListener {
+    private val appContext = context.applicationContext
+    private var tts: TextToSpeech? = TextToSpeech(appContext, this, "org.woheller69.ttsengine")
+    private var isReady = false
     private var pendingText: String? = null
+    private var triedFallback = false
 
-    fun init(context: Context) {
-        if (tts != null) return
-        val appContext = context.applicationContext
-        tts = TextToSpeech(appContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val engine = tts ?: return@TextToSpeech
-                val ru = Locale("ru", "RU")
-                engine.language = ru
+    private fun showTip(msg: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(appContext, msg, Toast.LENGTH_LONG).show()
+        }
+    }
 
-                val ruVoices = engine.voices?.filter { it.locale.language == "ru" }.orEmpty()
-                val isMale: (android.speech.tts.Voice) -> Boolean = { voice ->
-                    voice.name.contains("male", ignoreCase = true) ||
-                        voice.name.contains("ru-ru-x-ruf", ignoreCase = true) ||
-                        voice.name.contains("ru-ru-x-rud", ignoreCase = true)
-                }
-                val maleVoice = ruVoices.firstOrNull { !it.isNetworkConnectionRequired && isMale(it) }
-                    ?: ruVoices.firstOrNull(isMale)
-
-                if (maleVoice != null) {
-                    engine.voice = maleVoice
-                }
-
-                // Спокойный низкий тембр и собранный темп в духе Джарвиса
-                engine.setPitch(0.88f)
-                engine.setSpeechRate(1.05f)
-                ready = true
-
-                pendingText?.let { queued ->
-                    pendingText = null
-                    speak(appContext, queued)
-                }
+    override fun onInit(status: Int) {
+        if (status != TextToSpeech.SUCCESS) {
+            if (!triedFallback) {
+                triedFallback = true
+                tts?.shutdown()
+                tts = TextToSpeech(appContext, this)
+            } else {
+                showTip("TTS ошибка запуска: $status")
             }
+            return
+        }
+
+        val langResult = tts?.setLanguage(Locale("ru", "RU"))
+        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
+            langResult == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            showTip("TTS: русский язык не найден ($langResult)")
+            return
+        }
+
+        tts?.setPitch(0.92f)
+        tts?.setSpeechRate(0.92f)
+        isReady = true
+        pendingText?.let {
+            speak(it)
+            pendingText = null
         }
     }
 
-    fun speak(context: Context, rawText: String) {
-        val clean = AresBrain.cleanForSpeech(rawText)
+    fun speak(text: String) {
+        val clean = text.trim()
         if (clean.isEmpty()) return
-
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        if (audio != null && audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) {
-            return
-        }
-
-        if (!ready || tts == null) {
+        if (!isReady) {
             pendingText = clean
-            init(context)
             return
         }
-
-        tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "ares_reply")
+        val res = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "ares_reply")
+        if (res == TextToSpeech.ERROR) {
+            showTip("TTS: не удалось озвучить фразу")
+        }
     }
 
-    fun stop() {
+    fun release() {
         tts?.stop()
+        tts?.shutdown()
+        tts = null
+        isReady = false
     }
 }

@@ -52,7 +52,14 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AresChatScreen(
-    onSendToBrain: suspend (List<AresMessage>, AresMode) -> String
+    voiceText: String = "",
+    onVoiceTextConsumed: () -> Unit = {},
+    onVoiceClick: () -> Unit = {},
+    onSendToBrain: suspend (List<AresMessage>, AresMode) -> String = { history, mode ->
+        AresBrain.ask(history, mode).getOrElse { err ->
+            "Ошибка: ${err.message ?: "не удалось получить ответ"}"
+        }
+    }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -94,6 +101,14 @@ fun AresChatScreen(
             messages = updated + AresMessage(text = reply, fromUser = false)
             AresChatHistoryStore.append(context, "assistant", reply)
             loading = false
+        }
+    }
+
+    LaunchedEffect(voiceText) {
+        if (voiceText.isNotBlank()) {
+            val spoken = voiceText
+            onVoiceTextConsumed()
+            send(spoken)
         }
     }
 
@@ -186,6 +201,7 @@ fun AresChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = {
+                    onVoiceClick()
                     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                         putExtra(
                             RecognizerIntent.EXTRA_LANGUAGE_MODEL,

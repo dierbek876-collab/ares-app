@@ -32,3 +32,8 @@ object AresModeManager {
             .apply()
     }
 }
+data class AresMessage(
+    val role: String,
+    val text: String,
+    val timestamp: Long = System.currentTimeMillis()
+)

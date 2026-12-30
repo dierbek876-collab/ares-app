@@ -32,8 +32,10 @@ object AresModeManager {
             .apply()
     }
 }
+
 data class AresMessage(
-    val role: String,
     val text: String,
+    val fromUser: Boolean = true,
+    val role: String = if (fromUser) "user" else "assistant",
     val timestamp: Long = System.currentTimeMillis()
 )

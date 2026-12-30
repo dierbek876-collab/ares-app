@@ -57,7 +57,8 @@ fun AresChatScreen(
     onVoiceTextConsumed: () -> Unit = {},
     onVoiceClick: () -> Unit = {},
     onSendToBrain: suspend (List<AresMessage>, AresMode) -> String = { history, mode ->
-        AresBrain.ask(history, mode).toString()
+                AresBrain.ask(history.lastOrNull()?.text.orEmpty(), mode.title)
+
     }
 ) {
     val context = LocalContext.current

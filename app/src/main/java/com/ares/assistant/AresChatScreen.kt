@@ -1,10 +1,14 @@
 package com.ares.assistant
 
-import android.app.Activity
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Bundle
 import android.provider.OpenableColumns
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -41,6 +45,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,10 +67,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 @Composable
 fun AresChatScreen(
@@ -83,12 +88,13 @@ fun AresChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    val bgColor = Color(0xFF060E17)
-    val botBubble = Color(0xFF0E1D2B)
-    val userBubble = Color(0xFF056B82)
-    val pillBg = Color(0xFF0F202E)
-    val cyan = Color(0xFF15C8EC)
-    val mutedText = Color(0xFF8EA8BA)
+    val bgColor = Color.Black
+    val botBubble = Color(0xFF0A1420)
+    val userBubble = Color(0xFF06253A)
+    val pillBg = Color(0xFF0B1622)
+    val blue = Color(0xFF29B6F6)
+    val blueText = Color(0xFF4FC3F7)
+    val mutedText = Color(0xFF1E88E5)
 
     var mode by remember { mutableStateOf(AresModeManager.getMode(context)) }
     var messages by remember {
@@ -101,6 +107,24 @@ fun AresChatScreen(
     var input by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var coreListening by remember { mutableStateOf(false) }
+    var liveSpeechText by remember { mutableStateOf("") }
+
+    val aresVoice = remember(context) { AresVoice(context) }
+    val speechRecognizer = remember(context) {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } else {
+            null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            speechRecognizer?.destroy()
+            aresVoice.release()
+        }
+    }
 
     fun queryDisplayName(uri: Uri): String {
         return try {
@@ -112,11 +136,11 @@ fun AresChatScreen(
             "вложение"
         }
     }
-
-    fun send(raw: String) {
+        fun send(raw: String) {
         val text = raw.trim()
         if (text.isEmpty() || loading) return
         input = ""
+        liveSpeechText = ""
         val userMsg = AresMessage(text = text, fromUser = true)
         val updated = messages + userMsg
         messages = updated
@@ -133,8 +157,96 @@ fun AresChatScreen(
             }
             messages = updated + AresMessage(text = reply, fromUser = false)
             AresChatHistoryStore.append(context, "assistant", reply)
+            aresVoice.speak(reply)
             loading = false
         }
+    }
+
+    fun startCoreVoice() {
+        val recognizer = speechRecognizer ?: return
+        if (coreListening) {
+            recognizer.stopListening()
+            coreListening = false
+            return
+        }
+        onVoiceClick()
+        coreListening = true
+        liveSpeechText = "Слушаю…"
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        }
+        runCatching { recognizer.startListening(intent) }.onFailure {
+            coreListening = false
+            liveSpeechText = ""
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startCoreVoice()
+    }
+
+    fun toggleCoreVoice() {
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            startCoreVoice()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    DisposableEffect(speechRecognizer) {
+        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                liveSpeechText = "Слушаю…"
+            }
+
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                coreListening = false
+            }
+
+            override fun onError(error: Int) {
+                coreListening = false
+                liveSpeechText = ""
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (!partial.isNullOrBlank()) {
+                    liveSpeechText = partial
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                coreListening = false
+                val spoken = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    .orEmpty()
+                liveSpeechText = ""
+                if (spoken.isNotBlank()) {
+                    send(spoken)
+                }
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        onDispose {}
     }
 
     LaunchedEffect(voiceText) {
@@ -142,17 +254,6 @@ fun AresChatScreen(
             val spoken = voiceText
             onVoiceTextConsumed()
             send(spoken)
-        }
-    }
-
-    val speechLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            if (!spoken.isNullOrBlank()) send(spoken)
         }
     }
 
@@ -177,6 +278,7 @@ fun AresChatScreen(
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
+    val listeningNow = isListening || coreListening
 
     Column(
         modifier = Modifier
@@ -193,7 +295,7 @@ fun AresChatScreen(
         ) {
             Text(
                 text = "АРЕС",
-                color = cyan,
+                color = blue,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 2.sp,
@@ -204,10 +306,10 @@ fun AresChatScreen(
             )
 
             AresReactorCore(
-                active = loading || isListening,
+                active = loading || listeningNow,
                 modifier = Modifier
                     .size(116.dp)
-                    .clickable { showSettings = true }
+                    .clickable { toggleCoreVoice() }
             )
 
             Text(
@@ -226,12 +328,13 @@ fun AresChatScreen(
 
         Text(
             text = when {
+                liveSpeechText.isNotBlank() -> liveSpeechText
                 loading -> "Думаю…"
-                isListening -> "Слушаю…"
-                else -> "Готово"
+                listeningNow -> "Слушаю…"
+                else -> "Нажми на ядро и говори"
             },
-            color = mutedText,
-            fontSize = 13.sp,
+            color = if (listeningNow) blue else mutedText,
+            fontSize = 14.sp,
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(top = 2.dp, bottom = 10.dp)
@@ -252,8 +355,8 @@ fun AresChatScreen(
                         modifier = Modifier.widthIn(max = 300.dp)
                     ) {
                         Text(
-                            text = "На связи. Пиши, диктуй голосом или прикрепляй фото и файлы.",
-                            color = Color(0xFFE6F3F8),
+                            text = "На связи. Пиши, нажимай на ядро для голоса или прикрепляй фото и файлы.",
+                            color = blueText,
                             fontSize = 16.sp,
                             lineHeight = 22.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -274,7 +377,7 @@ fun AresChatScreen(
                     ) {
                         Text(
                             text = msg.text,
-                            color = Color(0xFFEFF8FC),
+                            color = blueText,
                             fontSize = 16.sp,
                             lineHeight = 22.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
@@ -299,7 +402,7 @@ fun AresChatScreen(
                     .background(pillBg)
                     .clickable { runCatching { photoLauncher.launch("image/*") } }
             ) {
-                Text(text = "Фото", color = Color(0xFFE4F2F7), fontSize = 15.sp)
+                Text(text = "Фото", color = blueText, fontSize = 15.sp)
             }
 
             Box(
@@ -311,7 +414,7 @@ fun AresChatScreen(
                     .background(pillBg)
                     .clickable { runCatching { fileLauncher.launch(arrayOf("*/*")) } }
             ) {
-                Text(text = "Файл", color = Color(0xFFE4F2F7), fontSize = 15.sp)
+                Text(text = "Файл", color = blueText, fontSize = 15.sp)
             }
 
             Box(
@@ -320,22 +423,12 @@ fun AresChatScreen(
                     .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(cyan)
-                    .clickable {
-                        onVoiceClick()
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(
-                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                            )
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale("ru", "RU"))
-                        }
-                        runCatching { speechLauncher.launch(intent) }
-                    }
+                    .background(blue)
+                    .clickable { toggleCoreVoice() }
             ) {
                 Text(
-                    text = "Голос",
-                    color = Color(0xFF04131B),
+                    text = if (listeningNow) "Стоп" else "Голос",
+                    color = Color.Black,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -352,16 +445,16 @@ fun AresChatScreen(
                 value = input,
                 onValueChange = { input = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Напиши Аресу…", color = Color(0xFF6B8596)) },
+                placeholder = { Text("Напиши Аресу…", color = mutedText) },
                 shape = RoundedCornerShape(26.dp),
                 maxLines = 4,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = Color(0xFF091520),
-                    unfocusedContainerColor = Color(0xFF091520),
-                    focusedBorderColor = cyan,
-                    unfocusedBorderColor = Color(0xFF1F384A)
+                    focusedTextColor = blueText,
+                    unfocusedTextColor = blueText,
+                    focusedContainerColor = Color.Black,
+                    unfocusedContainerColor = Color.Black,
+                    focusedBorderColor = blue,
+                    unfocusedBorderColor = Color(0xFF15456B)
                 )
             )
 
@@ -372,12 +465,12 @@ fun AresChatScreen(
                 modifier = Modifier
                     .size(50.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF0A4E66))
+                    .background(Color(0xFF0B3B5E))
                     .clickable { send(input) }
             ) {
                 Text(
                     text = "→",
-                    color = Color.White,
+                    color = blue,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -432,8 +525,8 @@ private fun AresReactorCore(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0x5518D4FA),
-                    Color(0x225B7CFF),
+                    Color(0x5529B6F6),
+                    Color(0x221E88E5),
                     Color.Transparent
                 ),
                 center = c,
@@ -449,10 +542,10 @@ private fun AresReactorCore(
             drawArc(
                 brush = Brush.sweepGradient(
                     colors = listOf(
-                        Color(0xFF6B6BFF),
-                        Color(0xFF18D4FA),
-                        Color(0xFF7BFFE9),
-                        Color(0x0018D4FA)
+                        Color(0xFF1565C0),
+                        Color(0xFF29B6F6),
+                        Color(0xFF81D4FA),
+                        Color(0x0029B6F6)
                     ),
                     center = c
                 ),
@@ -469,7 +562,7 @@ private fun AresReactorCore(
             val d = r * 1.44f
             val tl = Offset(c.x - d / 2f, c.y - d / 2f)
             drawArc(
-                color = Color(0xCC21D4FD),
+                color = Color(0xCC29B6F6),
                 startAngle = 200f,
                 sweepAngle = 140f,
                 useCenter = false,
@@ -478,7 +571,7 @@ private fun AresReactorCore(
                 style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round)
             )
             drawCircle(
-                color = Color(0x5547E5FF),
+                color = Color(0x554FC3F7),
                 radius = d / 2f,
                 center = c,
                 style = Stroke(
@@ -489,7 +582,7 @@ private fun AresReactorCore(
         }
 
         drawCircle(
-            color = Color(0xFF0A2436),
+            color = Color(0xFF061626),
             radius = r * 0.54f,
             center = c
         )
@@ -497,9 +590,9 @@ private fun AresReactorCore(
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFFE6FFFF),
-                    Color(0xFF19D3FA),
-                    Color(0xFF0A7E9E)
+                    Color(0xFFE1F5FE),
+                    Color(0xFF29B6F6),
+                    Color(0xFF0277BD)
                 ),
                 center = c,
                 radius = r * 0.30f * pulse
